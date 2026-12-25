@@ -27,6 +27,7 @@ export interface UserProfile {
   email: string | null;
   fullName: string;
   isGuest: boolean;
+  isAdmin?: boolean;
   preferredLanguage: string;
   coachingTone: string;
   workoutSetting: string;

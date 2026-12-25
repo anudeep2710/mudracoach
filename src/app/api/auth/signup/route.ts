@@ -10,7 +10,7 @@ import {
   toPublicUser,
 } from "@/lib/auth";
 import { asString, handle, HttpError, readJsonBody } from "@/lib/http";
-import { clientIp, rateLimit } from "@/lib/rateLimit";
+import { clientIp, rateLimit, SIGNUP_IP_LIMIT } from "@/lib/rateLimit";
 import { getRepository, isUniqueViolation } from "@/lib/repository";
 import type { UserRecord } from "@/lib/types";
 
@@ -25,8 +25,8 @@ const MIN_PASSWORD_CHARS = 8;
 // workouts, scans and logs carry over to the new account.
 export async function POST(req: NextRequest) {
   return handle(async () => {
-    const limited = rateLimit(`signup:${clientIp(req)}`, { limit: 10, windowMs: 10 * 60 * 1000 });
-    if (!limited.allowed) throw new HttpError(429, "Too many sign-up attempts. Please try again in a few minutes.");
+    const limited = rateLimit(`signup:${clientIp(req)}`, SIGNUP_IP_LIMIT);
+    if (!limited.allowed) throw new HttpError(429, "Too many accounts created from this network. Please try again later.");
 
     const body = await readJsonBody(req, 4 * 1024); // also enforces same-origin + JSON content type
     const email = asString(body.email, 254)?.toLowerCase() ?? null;

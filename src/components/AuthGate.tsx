@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowRight, Check, Volume2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Volume2 } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import { langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
@@ -51,9 +51,10 @@ interface AuthGateProps {
   user: UserProfile | null;
   busy: boolean;
   error: string | null;
+  initialTab?: "signin" | "signup";
+  onBackToLanding?: () => void;
   onSignIn: (input: { email: string; password: string }) => Promise<AuthActionResult>;
   onSignUp: (input: { email: string; password: string; fullName: string }) => Promise<AuthActionResult>;
-  onGuest: () => Promise<AuthActionResult>;
   onUpdateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
   onClearError: () => void;
 }
@@ -165,18 +166,19 @@ export default function AuthGate({
   user,
   busy,
   error,
+  initialTab = "signup",
+  onBackToLanding,
   onSignIn,
   onSignUp,
-  onGuest,
   onUpdateProfile,
   onClearError,
 }: AuthGateProps) {
-  const [authTab, setAuthTab] = useState<"signin" | "signup">("signup");
+  const [authTab, setAuthTab] = useState<"signin" | "signup">(initialTab);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [pending, setPending] = useState<"signin" | "signup" | "guest" | null>(null);
+  const [pending, setPending] = useState<"signin" | "signup" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // 2-step personalization onboarding state
@@ -220,18 +222,6 @@ export default function AuthGate({
       } else {
         await onSignIn({ email: email.trim(), password });
       }
-    } finally {
-      setPending(null);
-    }
-  };
-
-  const handleGuest = async () => {
-    if (busy || pending) return;
-    setFieldErrors({});
-    onClearError();
-    setPending("guest");
-    try {
-      await onGuest();
     } finally {
       setPending(null);
     }
@@ -438,30 +428,34 @@ export default function AuthGate({
     );
   }
 
-  // Signed-out landing: the pitch and the form on one side, the product on the other
+  // Signed-out auth view: account form on one side, live product preview on the other (no guest mode)
   const locked = busy || pending !== null;
-  const guestButton = (className: string) => (
-    <button type="button" onClick={handleGuest} disabled={locked} className={className}>
-      {pending === "guest" ? "Opening guest access..." : "Try without an account"}
-    </button>
-  );
 
   return (
     <div className="grid min-h-dvh grid-cols-1 bg-page lg:grid-cols-2">
       <div className="enter flex flex-col px-6 py-6 sm:px-10 lg:px-16 lg:py-8">
-        <Wordmark />
+        <div className="flex items-center justify-between gap-4">
+          <Wordmark />
+          {onBackToLanding && (
+            <button type="button" onClick={onBackToLanding} className="btn btn-ghost btn-sm">
+              <ArrowLeft />
+              Overview
+            </button>
+          )}
+        </div>
 
         <div className="mx-auto flex w-full max-w-[520px] flex-1 flex-col justify-center py-12 lg:mx-0">
           <h1 className="mt-4 text-[32px] font-medium leading-9 text-ink sm:text-[44px] sm:leading-[48px] sm:tracking-[-0.02em]">
-            A spotter for your next set
+            {authTab === "signup" ? "Create your MudraCoach account" : "Sign in to MudraCoach"}
           </h1>
 
-          <p className="mt-6 max-w-[36rem] text-base leading-7 text-ink-2 sm:text-lg">
-            Set your phone on a steady surface. Get spoken form cues in your coaching language.
+          <p className="mt-4 max-w-[36rem] text-base leading-7 text-ink-2">
+            {authTab === "signup"
+              ? "Save your coaching language, joint limits and training log. Each account includes a fair daily live AI allowance."
+              : "Pick up where your last set left off."}
           </p>
 
-          <div className="mt-10 max-w-sm space-y-4">
-            {guestButton("btn btn-secondary btn-lg w-full lg:hidden")}
+          <div className="mt-8 max-w-sm space-y-4">
             <div className="seg" role="group" aria-label="Account">
               <button type="button" disabled={locked} aria-pressed={authTab === "signup"} onClick={() => switchTab("signup")}>
                 Sign up
@@ -544,12 +538,11 @@ export default function AuthGate({
               )}
 
               <div className="flex flex-col gap-2 pt-1 sm:flex-row">
-                <button type="submit" disabled={locked} className="btn btn-primary btn-lg flex-1">
+                <button type="submit" disabled={locked} className="btn btn-primary btn-lg w-full">
                   {authTab === "signup"
                     ? (pending === "signup" ? "Creating account..." : "Create account")
                     : (pending === "signin" ? "Signing in..." : "Sign in")}
                 </button>
-                {guestButton("btn btn-secondary btn-lg hidden flex-1 lg:inline-flex")}
               </div>
             </form>
           </div>

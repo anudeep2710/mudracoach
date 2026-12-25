@@ -4,11 +4,13 @@ import {
   rateLimit,
   rateLimitKey,
   rateLimitPeek,
+  SARVAM_ADMIN_BURST_LIMIT,
   SARVAM_GLOBAL_LIMIT,
   SARVAM_IP_LIMIT,
   SARVAM_LIMIT,
 } from "@/lib/rateLimit";
-import type { RecordMode, SarvamEnvelope } from "@/lib/types";
+import { consumeAccountQuota } from "@/lib/usage";
+import type { RecordMode, SarvamEnvelope, UserProfile } from "@/lib/types";
 
 export const SARVAM_BASE_URL = "https://api.sarvam.ai";
 
@@ -60,11 +62,10 @@ export type LiveGate = { live: true; apiKey: string } | { live: false; reason: s
 
 /**
  * Decides whether a route may spend Sarvam credits right now.
- * Call it only when a real upstream call is about to happen (after input validation and cache hits),
- * because each allowed call counts against the per-user, per-IP and whole-instance budgets.
- * Pass the verified `user.id` from `requireUser(req)`.
+ * Enforces both 10-minute burst limits AND persistent Neon-backed daily + lifetime per-account caps.
+ * Pass the verified `user` from `requireUser(req)`.
  */
-export function liveGate(req: NextRequest, userId?: string | null): LiveGate {
+export async function liveGate(req: NextRequest, user: UserProfile): Promise<LiveGate> {
   const apiKey = getSarvamKey();
   if (!apiKey) return { live: false, reason: NO_KEY_REASON };
 
@@ -79,25 +80,28 @@ export function liveGate(req: NextRequest, userId?: string | null): LiveGate {
     reason: "The app is very busy right now. Showing a preview instead; please retry shortly.",
   };
 
-  // `userId` must come from a verified session (requireUser), never from a raw cookie or header.
-  // Same key rule in all 7 routes, so one person has ONE shared budget across every AI feature.
-  const ownKey = rateLimitKey(req, userId);
+  const isAdmin = Boolean(user.isAdmin);
+  const burstLimit = isAdmin ? SARVAM_ADMIN_BURST_LIMIT : SARVAM_LIMIT;
+  const ownKey = rateLimitKey(req, user.id);
   const ipKey = `sarvam:ipcap:${clientIp(req)}`;
-  const chargeIp = !ownKey.startsWith("ip:");
 
-  // Look before charging, so a call that is refused by one bucket does not use up the others.
-  const ownPeek = rateLimitPeek(`sarvam:${ownKey}`, SARVAM_LIMIT);
-  if (!ownPeek.allowed) return limited(ownPeek.retryAfterSec, SARVAM_LIMIT.limit);
-  if (chargeIp) {
-    // Guest accounts are one tap to create, so every account is also counted against its IP.
+  const ownPeek = rateLimitPeek(`sarvam:${ownKey}`, burstLimit);
+  if (!ownPeek.allowed) return limited(ownPeek.retryAfterSec, burstLimit.limit);
+  if (!isAdmin) {
     const ipPeek = rateLimitPeek(ipKey, SARVAM_IP_LIMIT);
     if (!ipPeek.allowed) return limited(ipPeek.retryAfterSec, SARVAM_IP_LIMIT.limit);
+    if (!rateLimitPeek("sarvam:global", SARVAM_GLOBAL_LIMIT).allowed) return busy;
   }
-  if (!rateLimitPeek("sarvam:global", SARVAM_GLOBAL_LIMIT).allowed) return busy;
 
-  rateLimit(`sarvam:${ownKey}`, SARVAM_LIMIT);
-  if (chargeIp) rateLimit(ipKey, SARVAM_IP_LIMIT);
-  rateLimit("sarvam:global", SARVAM_GLOBAL_LIMIT);
+  // Persistent Neon-backed daily + lifetime per-account + global daily circuit breaker
+  const quota = await consumeAccountQuota(user);
+  if (!quota.allowed) return { live: false, reason: quota.reason };
+
+  rateLimit(`sarvam:${ownKey}`, burstLimit);
+  if (!isAdmin) {
+    rateLimit(ipKey, SARVAM_IP_LIMIT);
+    rateLimit("sarvam:global", SARVAM_GLOBAL_LIMIT);
+  }
 
   return { live: true, apiKey };
 }

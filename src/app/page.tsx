@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import AppShell, { type AppTab } from "@/components/AppShell";
 import AuthGate from "@/components/AuthGate";
 import ChartWorkspace from "@/components/ChartWorkspace";
-import JudgeDrawer from "@/components/JudgeDrawer";
+import LandingPage from "@/components/LandingPage";
 import LogWorkspace from "@/components/LogWorkspace";
 import { Mark } from "@/components/Mark";
 import ProfileWorkspace from "@/components/ProfileWorkspace";
@@ -23,7 +23,7 @@ export default function HomePage() {
   const { user, loading } = auth;
 
   const [activeTab, setActiveTab] = useState<AppTab>("spotter");
-  const [judgeDrawerOpen, setJudgeDrawerOpen] = useState(false);
+  const [signedOutView, setSignedOutView] = useState<"landing" | "signup" | "signin">("landing");
   const [languageError, setLanguageError] = useState<string | null>(null);
   const [exercise, setExercise] = useState<ExerciseName>("Squat");
 
@@ -61,12 +61,6 @@ export default function HomePage() {
     if (activeTab !== "spotter" || !user) stopCamera();
   }, [activeTab, stopCamera, user]);
 
-  const canCheckForm = engine.source === "demo" || (telemetry.source === "live" && telemetry.tracked);
-
-  const handleDiagnosticsCheck = () => {
-    if (canCheckForm) void evaluateForm({ pose: getSnapshot(), autoSpeak: false });
-  };
-
   const handleCheckForm = useCallback(() => {
     void evaluateForm({ pose: getSnapshot(), autoSpeak: true });
   }, [evaluateForm, getSnapshot]);
@@ -83,17 +77,52 @@ export default function HomePage() {
     );
   }
 
-  // Signed-out OR onboarding pending -> Editorial Auth / Personalization Gate
-  if (!user || (!user.isGuest && !user.onboardingComplete)) {
+  // Signed-out -> Editorial Landing Page first, transitioning to Sign Up / Sign In on click
+  if (!user) {
+    if (signedOutView === "landing") {
+      return (
+        <LandingPage
+          onStartSignUp={() => {
+            auth.clearError();
+            setSignedOutView("signup");
+          }}
+          onStartSignIn={() => {
+            auth.clearError();
+            setSignedOutView("signin");
+          }}
+        />
+      );
+    }
+
     return (
       <AuthGate
-        key={user?.id ?? "signed-out"}
+        key={signedOutView}
+        user={null}
+        busy={auth.busy}
+        error={auth.error}
+        initialTab={signedOutView}
+        onBackToLanding={() => {
+          auth.clearError();
+          setSignedOutView("landing");
+        }}
+        onSignIn={auth.signIn}
+        onSignUp={auth.signUp}
+        onUpdateProfile={auth.updateProfile}
+        onClearError={auth.clearError}
+      />
+    );
+  }
+
+  // Signed-in user who has not yet completed 2-step personalization onboarding
+  if (!user.onboardingComplete) {
+    return (
+      <AuthGate
+        key={user.id}
         user={user}
         busy={auth.busy}
         error={auth.error}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
-        onGuest={auth.continueAsGuest}
         onUpdateProfile={auth.updateProfile}
         onClearError={auth.clearError}
       />
@@ -109,64 +138,51 @@ export default function HomePage() {
   };
 
   return (
-    <>
-      <AppShell
-        key={user.id}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        language={language}
-        onLanguageChange={handleLanguageChange}
-        user={user}
-        liveProductCount={coach.liveCount}
-        onOpenJudgeDrawer={() => setJudgeDrawerOpen(true)}
-        notice={notice}
-        onDismissNotice={dismissNotice}
-      >
-        {activeTab === "spotter" && (
-          <SpotterWorkspace
-            user={user}
-            language={language}
-            exercise={exercise}
-            onExerciseChange={setExercise}
-            engine={engine}
-            coach={coach}
-            onCheckForm={handleCheckForm}
-          />
-        )}
+    <AppShell
+      key={user.id}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      language={language}
+      onLanguageChange={handleLanguageChange}
+      user={user}
+      notice={notice}
+      onDismissNotice={dismissNotice}
+    >
+      {activeTab === "spotter" && (
+        <SpotterWorkspace
+          user={user}
+          language={language}
+          exercise={exercise}
+          onExerciseChange={setExercise}
+          engine={engine}
+          coach={coach}
+          onCheckForm={handleCheckForm}
+        />
+      )}
 
-        {activeTab === "chart" && (
-          <ChartWorkspace
-            language={language}
-            coach={coach}
-            activePhysioNote={user.activePhysioNote}
-            onSyncNoteToProfile={auth.updateProfile}
-          />
-        )}
+      {activeTab === "chart" && (
+        <ChartWorkspace
+          language={language}
+          coach={coach}
+          activePhysioNote={user.activePhysioNote}
+          onSyncNoteToProfile={auth.updateProfile}
+        />
+      )}
 
-        {activeTab === "log" && <LogWorkspace language={language} coach={coach} />}
+      {activeTab === "log" && <LogWorkspace language={language} coach={coach} />}
 
-        {activeTab === "profile" && (
-          <ProfileWorkspace
-            user={user}
-            busy={auth.busy}
-            onUpdateProfile={auth.updateProfile}
-            onUpgradeGuest={auth.signUp}
-            onSignOut={auth.signOut}
-          />
-        )}
-      </AppShell>
-
-      <JudgeDrawer
-        open={judgeDrawerOpen}
-        onClose={() => setJudgeDrawerOpen(false)}
-        prism={coach.prism}
-        products={coach.products}
-        health={coach.health}
-        isEvaluating={coach.busy.evaluating}
-        canCheckForm={canCheckForm}
-        samplePose={engine.source === "demo"}
-        onRunPrismCheck={handleDiagnosticsCheck}
-      />
-    </>
+      {activeTab === "profile" && (
+        <ProfileWorkspace
+          user={user}
+          busy={auth.busy}
+          onUpdateProfile={auth.updateProfile}
+          onUpgradeGuest={auth.signUp}
+          onSignOut={async () => {
+            await auth.signOut();
+            setSignedOutView("landing");
+          }}
+        />
+      )}
+    </AppShell>
   );
 }

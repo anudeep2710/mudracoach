@@ -461,7 +461,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     }
   }, [userId, loadHistory]);
 
+  const isAdmin = Boolean(user?.isAdmin);
   useEffect(() => {
+    if (!isAdmin) {
+      setHealth(null);
+      return;
+    }
     let cancelled = false;
     void api.getDbHealth().then((res) => {
       if (!cancelled && res.ok) setHealth(res.data);
@@ -469,7 +474,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isAdmin]);
 
   // A translation belongs to the language it was made for.
   const languageCode = language.code;

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Activity, BookOpen, Check, FileText, Gauge, Languages, UserRound, X } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import { initialsOf, langTag } from "@/lib/format";
@@ -15,8 +16,6 @@ interface AppShellProps {
   language: IndianLanguage;
   onLanguageChange: (code: string) => void;
   user: UserProfile;
-  liveProductCount: number;
-  onOpenJudgeDrawer: () => void;
   notice: { kind: "info" | "preview" | "error"; text: string } | null;
   onDismissNotice: () => void;
   children: React.ReactNode;
@@ -80,14 +79,12 @@ export default function AppShell({
   language,
   onLanguageChange,
   user,
-  liveProductCount,
-  onOpenJudgeDrawer,
   notice,
   onDismissNotice,
   children,
 }: AppShellProps) {
   const [langModalOpen, setLangModalOpen] = useState(false);
-  const liveMeta = liveProductCount > 0 ? `${liveProductCount} live` : null;
+  const isAdmin = Boolean(user.isAdmin);
 
   return (
     <div className="flex min-h-dvh flex-col bg-page text-ink lg:flex-row">
@@ -134,16 +131,17 @@ export default function AppShell({
             <span className="meta">{language.name}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenJudgeDrawer}
-            className="nav-row"
-            title="Prism scores, Sarvam API status and storage health"
-          >
-            <Gauge />
-            <span className="min-w-0 flex-1 truncate">Diagnostics</span>
-            {liveMeta && <span className="meta">{liveMeta}</span>}
-          </button>
+          {isAdmin && (
+            <Link
+              href="/diagnostics"
+              className="nav-row"
+              title="Admin diagnostics and credit usage"
+            >
+              <Gauge />
+              <span className="min-w-0 flex-1 truncate">Diagnostics</span>
+              <span className="meta">Admin</span>
+            </Link>
+          )}
 
           <div className="mt-2 border-t border-line pt-2">
             <button type="button" onClick={() => onTabChange("profile")} className="nav-row" title={user.fullName}>
@@ -165,15 +163,16 @@ export default function AppShell({
             <Languages className="text-ink-3" />
             <span lang={langTag(language.code)}>{language.nativeName}</span>
           </button>
-          <button
-            type="button"
-            onClick={onOpenJudgeDrawer}
-            className="btn btn-secondary btn-sm"
-            aria-label="Diagnostics"
-          >
-            <Gauge className="text-ink-3" />
-            {liveMeta && <span className="meta">{liveProductCount}</span>}
-          </button>
+          {isAdmin && (
+            <Link
+              href="/diagnostics"
+              className="btn btn-secondary btn-sm"
+              aria-label="Admin diagnostics"
+            >
+              <Gauge className="text-ink-3" />
+              <span>Admin</span>
+            </Link>
+          )}
         </div>
       </header>
 
@@ -207,13 +206,16 @@ export default function AppShell({
 
         <footer className="mx-auto hidden w-full max-w-[1440px] items-center justify-between border-t border-line px-8 py-4 text-[13px] text-ink-3 lg:flex">
           <span>MudraCoach · Built with Sarvam AI across 10 Indian languages</span>
-          <button
-            type="button"
-            onClick={onOpenJudgeDrawer}
-            className="rounded-sm text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors duration-150 hover:text-ink"
-          >
-            Open diagnostics
-          </button>
+          {isAdmin ? (
+            <Link
+              href="/diagnostics"
+              className="rounded-sm text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors duration-150 hover:text-ink"
+            >
+              Admin diagnostics
+            </Link>
+          ) : (
+            <span>On-device pose tracking · Private account log</span>
+          )}
         </footer>
       </main>
 

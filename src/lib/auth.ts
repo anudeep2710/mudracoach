@@ -7,6 +7,15 @@ import type { UserProfile, UserRecord } from "@/lib/types";
 export const SESSION_COOKIE = "mudra_session";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const SCRYPT_KEY_LENGTH = 64;
+const DEFAULT_ADMIN_EMAIL = "anudeepbatchu10@gmail.com";
+
+export function getAdminEmail(): string {
+  return (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+}
+
+export function isAdminEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.trim().toLowerCase() === getAdminEmail());
+}
 
 // ---------------------------------------------------------------------------
 // Passwords: scrypt with a 16-byte random salt, stored as "saltHex:hashHex"
@@ -112,7 +121,10 @@ export function toPublicUser(record: UserRecord): UserProfile {
   // Drop the password hash explicitly so it can never leak into a response.
   const { passwordHash, ...profile } = record;
   void passwordHash;
-  return profile;
+  return {
+    ...profile,
+    isAdmin: isAdminEmail(profile.email),
+  };
 }
 
 /** The signed-in user (public shape), or null. Throws only if the database itself fails. */

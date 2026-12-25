@@ -202,7 +202,7 @@ export async function POST(req: NextRequest) {
         "Connect Sarvam to parse real documents (set SARVAM_API_KEY on the server). Your file was not read and no values were extracted from it."
       );
     }
-    const gate = liveGate(req, user.id);
+    const gate = await liveGate(req, user);
     if (!gate.live) {
       // Rate limited: still nothing was read, and nothing is invented.
       return preview(`${gate.reason} Your file was not read and no values were extracted from it.`);

@@ -96,3 +96,14 @@ CREATE INDEX IF NOT EXISTS idx_voice_logs_user_created       ON voice_logs (user
 
 -- Session lookup on every authenticated request.
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_token_hash ON auth_sessions (token_hash);
+
+-- Persistent per-account daily AI call ledger to protect shared Sarvam credits across deployments.
+CREATE TABLE IF NOT EXISTS ai_usage_daily (
+  usage_date DATE NOT NULL,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  calls      INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (usage_date, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_daily_user ON ai_usage_daily (user_id, usage_date DESC);

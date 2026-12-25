@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
     const cached = translateCache.get(cacheKey);
     if (cached) return respond("live", cached, true, true);
 
-    const gate = liveGate(req, user.id);
+    const gate = await liveGate(req, user);
     if (!gate.live) return preview(gate.reason);
 
     try {

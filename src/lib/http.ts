@@ -42,6 +42,12 @@ export async function requireUser(req: NextRequest): Promise<UserProfile> {
   return user;
 }
 
+export async function requireAdmin(req: NextRequest): Promise<UserProfile> {
+  const user = await requireUser(req);
+  if (!user.isAdmin) throw new HttpError(403, "Admin access required.");
+  return user;
+}
+
 function firstHeaderValue(value: string | null): string {
   return (value ?? "").split(",")[0].trim().toLowerCase();
 }

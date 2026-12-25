@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
         latencyMs: Date.now() - startedAt,
       });
 
-    const gate = liveGate(req, user.id);
+    const gate = await liveGate(req, user);
     if (!gate.live) return preview(gate.reason);
 
     const buildForm = (model: string): FormData => {
