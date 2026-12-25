@@ -10,7 +10,10 @@ export interface IndianLanguage {
   samplePostureCue: string;
 }
 
-// All 10 Indian languages (+ English) supported natively by Saaras, Bulbul, Mayura, Dictate, and Sarvam 105B
+// The 10 Indian languages MudraCoach supports across Saaras (STT), Bulbul (TTS), Mayura (translate),
+// Dictate and Sarvam 105B. `nativeName` and the three cue phrases are in native script;
+// `sampleVoiceCommand` is deliberately romanized code-mix, the way people actually speak to the app.
+// `speakerV3` must be a valid bulbul:v3 speaker: it is the fallback voice when bulbul:v4-flash is rejected.
 export const INDIAN_LANGUAGES: IndianLanguage[] = [
   {
     code: "hi-IN",
@@ -124,6 +127,15 @@ export const INDIAN_LANGUAGES: IndianLanguage[] = [
   },
 ];
 
+export const DEFAULT_LANGUAGE_CODE = "hi-IN";
+
+export const SUPPORTED_LANGUAGE_CODES: readonly string[] = INDIAN_LANGUAGES.map((l) => l.code);
+
+export function isSupportedLanguage(code: string): boolean {
+  return SUPPORTED_LANGUAGE_CODES.includes(code);
+}
+
+/** Unknown or missing codes fall back to Hindi. */
 export function getLanguageByCode(code: string): IndianLanguage {
   return INDIAN_LANGUAGES.find((l) => l.code === code) ?? INDIAN_LANGUAGES[0];
 }

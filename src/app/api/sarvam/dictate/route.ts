@@ -1,75 +1,104 @@
-import { NextRequest, NextResponse } from "next/server";
-import { resolveSarvamKey, SARVAM_BASE_URL, sarvamHeaders } from "@/lib/sarvam";
+import { NextRequest } from "next/server";
+import {
+  badRequest,
+  liveGate,
+  sarvamFetch,
+  sarvamHeaders,
+  sarvamResponse,
+  thrownFailureReason,
+  upstreamFailureReason,
+} from "@/lib/sarvam";
 
-// Product 6: Sarvam Dictate (Clean speech-to-formatted-log removing fillers, false starts & applying Indian fitness vocab)
-// Endpoint: POST https://api.sarvam.ai/v2/dictate
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+
+interface DictateData {
+  /** Cleaned-up log text. Empty string whenever nothing was actually transcribed. */
+  cleanText: string;
+  /** Which Sarvam product really produced the text ("dictate" or the "saaras" fallback), or null in preview. */
+  engine: "dictate" | "saaras" | null;
+}
+
+// Product 6: Sarvam Dictate (speech to clean, formatted log text)
+// Endpoint: POST https://api.sarvam.ai/v2/dictate, falling back to Saaras speech-to-text.
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
+
+  let formData: FormData;
   try {
-    const formData = await req.formData();
-    const audioFile = formData.get("file") as File | null;
+    formData = await req.formData();
+  } catch {
+    return badRequest("Send the audio as multipart form data with a 'file' field.");
+  }
 
-    if (!audioFile) {
-      return NextResponse.json({ error: "No audio clip uploaded for Dictate." }, { status: 400 });
-    }
+  const fileEntry = formData.get("file");
+  const audio = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
+  if (!audio) return badRequest("No audio clip uploaded for Dictate.");
+  if (audio.size > MAX_AUDIO_BYTES) return badRequest("Audio clip is too large. Please keep it under 4 MB.", 413);
 
-    const apiKey = resolveSarvamKey(req);
-    if (!apiKey) {
-      return NextResponse.json({
-        cleanText:
-          "Completed 3 sets of 12 bodyweight squats and 10 incline pushups. Slight tightness in right knee on set 3. Lunch: 2 jowar rotis, 1 bowl moong dal, 100g paneer bhurji, curd.",
-        demoFallback: true,
-        latencyMs: Date.now() - startedAt,
-        product: "Sarvam Dictate (Demo Fallback)",
-      });
-    }
-
-    const upstream = new FormData();
-    upstream.append("file", audioFile, audioFile.name || "recovery-log.webm");
-
-    let res = await fetch(`${SARVAM_BASE_URL}/v2/dictate`, {
-      method: "POST",
-      headers: sarvamHeaders(apiKey),
-      body: upstream,
+  // Preview never contains an invented workout or meal log: it would be saved as the user's own record.
+  const preview = (reason: string) =>
+    sarvamResponse<DictateData>({
+      mode: "preview",
+      reason: `${reason} Your audio was not transcribed.`,
+      data: { cleanText: "", engine: null },
+      latencyMs: Date.now() - startedAt,
     });
 
-    // If /v2/dictate rejects format, fallback cleanly to Saaras codemix so user's log never fails
-    let productUsed = "Sarvam Dictate";
-    if (!res.ok) {
-      const fb = new FormData();
-      fb.append("file", audioFile, audioFile.name || "recovery-log.webm");
-      fb.append("model", "saaras:v4");
-      fb.append("mode", "codemix");
-      res = await fetch(`${SARVAM_BASE_URL}/speech-to-text`, {
-        method: "POST",
-        headers: sarvamHeaders(apiKey),
-        body: fb,
-      });
-      productUsed = "Sarvam Dictate (Saaras Fallback)";
-    }
+  const gate = liveGate(req);
+  if (!gate.live) return preview(gate.reason);
 
-    const latencyMs = Date.now() - startedAt;
+  const fileName = audio.name || "recovery-log.webm";
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return NextResponse.json(
-        { error: `Dictate error (${res.status}): ${errText.slice(0, 300)}`, latencyMs },
-        { status: res.status }
+  try {
+    const dictateForm = new FormData();
+    dictateForm.append("file", audio, fileName);
+
+    let engine: "dictate" | "saaras" = "dictate";
+    let res = await sarvamFetch(
+      "/v2/dictate",
+      { method: "POST", headers: sarvamHeaders(gate.apiKey), body: dictateForm },
+      20000
+    );
+
+    // If Dictate rejects the request, fall back to Saaras so the log still gets transcribed.
+    // The response says which engine was really used.
+    if (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 429) {
+      const saarasForm = new FormData();
+      saarasForm.append("file", audio, fileName);
+      saarasForm.append("model", "saaras:v4");
+      saarasForm.append("mode", "codemix");
+      engine = "saaras";
+      res = await sarvamFetch(
+        "/speech-to-text",
+        { method: "POST", headers: sarvamHeaders(gate.apiKey), body: saarasForm },
+        20000
       );
     }
 
-    const data = await res.json();
-    const cleanText = data?.text || data?.transcript || data?.dictated_text || "";
+    if (!res.ok) return preview(await upstreamFailureReason("Sarvam Dictate", res));
 
-    return NextResponse.json({
-      cleanText,
-      latencyMs,
-      product: productUsed,
+    const data = (await res.json()) as Record<string, unknown> | null;
+    const candidate = [data?.text, data?.transcript, data?.dictated_text].find(
+      (v): v is string => typeof v === "string" && v.trim().length > 0
+    );
+    const cleanText = candidate ? candidate.trim() : "";
+
+    const reasons: string[] = [];
+    if (engine === "saaras") {
+      reasons.push("Sarvam Dictate was unavailable, so this is a plain Saaras transcript without Dictate's clean-up.");
+    }
+    if (!cleanText) reasons.push("No clear speech was heard in this clip.");
+
+    return sarvamResponse<DictateData>({
+      mode: "live",
+      ...(reasons.length ? { reason: reasons.join(" ") } : {}),
+      data: { cleanText, engine },
+      latencyMs: Date.now() - startedAt,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Dictate error", latencyMs: Date.now() - startedAt },
-      { status: 500 }
-    );
+    return preview(thrownFailureReason("Sarvam Dictate", err));
   }
 }

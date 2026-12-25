@@ -1,0 +1,18 @@
+{
+  "name": "MudraCoach — Live AI Gym Spotter",
+  "short_name": "MudraCoach",
+  "description": "Eyes-free AI form spotter in 10 Indian languages. Prop your phone against your water bottle and train safely.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F8F7F5",
+  "theme_color": "#F8F7F5",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

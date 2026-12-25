@@ -1,0 +1,175 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { isSupportedLanguage } from "@/lib/languages";
+import {
+  COACHING_TONES,
+  DIET_PREFERENCES,
+  EXPERIENCE_LEVELS,
+  FITNESS_GOALS,
+  WORKOUT_SETTINGS,
+  type ProfilePatch,
+  type RecordMode,
+  type UserProfile,
+} from "@/lib/types";
+
+// Small shared helpers for the non-Sarvam API routes (auth, profile, CRUD).
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export function jsonError(status: number, message: string): NextResponse {
+  return NextResponse.json({ error: message }, { status });
+}
+
+/** Runs a handler; turns HttpError into its status and anything else into a generic 500 (details stay in logs). */
+export async function handle(fn: () => Promise<NextResponse>): Promise<NextResponse> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof HttpError) return jsonError(err.status, err.message);
+    console.error("[api] unhandled error:", err);
+    return jsonError(500, "Something went wrong. Please try again.");
+  }
+}
+
+export async function requireUser(req: NextRequest): Promise<UserProfile> {
+  const user = await getCurrentUser(req);
+  if (!user) throw new HttpError(401, "Please sign in first.");
+  return user;
+}
+
+/** Parses a JSON object body with a hard size cap. */
+export async function readJsonBody(req: NextRequest, maxBytes = 16 * 1024): Promise<Record<string, unknown>> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > maxBytes) throw new HttpError(413, "Request body is too large.");
+
+  const raw = await req.text();
+  if (Buffer.byteLength(raw, "utf8") > maxBytes) throw new HttpError(413, "Request body is too large.");
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, "Request body must be valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new HttpError(400, "Request body must be a JSON object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+/** Trimmed non-empty string within maxLength, else null. */
+export function asString(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= maxLength ? trimmed : null;
+}
+
+/** Finite number within [min, max], else null. */
+export function asNumber(value: unknown, min: number, max: number): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : null;
+}
+
+export function asStringArray(value: unknown, maxItems: number, maxLength: number): string[] | null {
+  if (!Array.isArray(value) || value.length > maxItems) return null;
+  const out: string[] = [];
+  for (const item of value) {
+    const s = asString(item, maxLength);
+    if (s === null) return null;
+    out.push(s);
+  }
+  return out;
+}
+
+export function asMode(value: unknown): RecordMode {
+  return value === "live" ? "live" : "preview";
+}
+
+export function asLanguage(value: unknown, fallback = "hi-IN"): string {
+  return typeof value === "string" && isSupportedLanguage(value) ? value : fallback;
+}
+
+export function parseLimit(req: NextRequest, fallback = 50): number {
+  const raw = Number(req.nextUrl.searchParams.get("limit"));
+  return Number.isFinite(raw) && raw >= 1 ? Math.min(200, Math.floor(raw)) : fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Profile PATCH validation
+// ---------------------------------------------------------------------------
+
+function oneOf(value: unknown, allowed: readonly string[]): string | null {
+  return typeof value === "string" && allowed.includes(value) ? value : null;
+}
+
+function optionalInt(value: unknown, min: number, max: number, field: string): number | null {
+  if (value === null) return null; // explicit null clears the field
+  const n = asNumber(value, min, max);
+  if (n === null) throw new HttpError(400, `${field} must be a number between ${min} and ${max}, or null.`);
+  return Math.round(n);
+}
+
+/** Validates only the fields present in the body. Throws HttpError(400) naming the first bad field. */
+export function parseProfilePatch(body: Record<string, unknown>): ProfilePatch {
+  const patch: ProfilePatch = {};
+
+  if (body.fullName !== undefined) {
+    const v = asString(body.fullName, 80);
+    if (!v) throw new HttpError(400, "fullName must be 1-80 characters.");
+    patch.fullName = v;
+  }
+  if (body.preferredLanguage !== undefined) {
+    if (typeof body.preferredLanguage !== "string" || !isSupportedLanguage(body.preferredLanguage)) {
+      throw new HttpError(400, "preferredLanguage must be one of the 10 supported language codes (e.g. hi-IN).");
+    }
+    patch.preferredLanguage = body.preferredLanguage;
+  }
+
+  const enums: [keyof ProfilePatch & string, readonly string[]][] = [
+    ["coachingTone", COACHING_TONES],
+    ["workoutSetting", WORKOUT_SETTINGS],
+    ["fitnessGoal", FITNESS_GOALS],
+    ["experienceLevel", EXPERIENCE_LEVELS],
+    ["dietPreference", DIET_PREFERENCES],
+  ];
+  const target = patch as Record<string, unknown>;
+  for (const [field, allowed] of enums) {
+    if (body[field] === undefined) continue;
+    const v = oneOf(body[field], allowed);
+    if (!v) throw new HttpError(400, `${field} must be one of: ${allowed.join(", ")}.`);
+    target[field] = v;
+  }
+
+  if (body.age !== undefined) patch.age = optionalInt(body.age, 5, 120, "age");
+  if (body.heightCm !== undefined) patch.heightCm = optionalInt(body.heightCm, 50, 260, "heightCm");
+  if (body.weightKg !== undefined) patch.weightKg = optionalInt(body.weightKg, 20, 400, "weightKg");
+
+  if (body.injuryFlags !== undefined) {
+    const v = asStringArray(body.injuryFlags, 12, 60);
+    if (!v) throw new HttpError(400, "injuryFlags must be an array of up to 12 short strings.");
+    patch.injuryFlags = v;
+  }
+  if (body.activePhysioNote !== undefined) {
+    if (typeof body.activePhysioNote !== "string" || body.activePhysioNote.length > 2000) {
+      throw new HttpError(400, "activePhysioNote must be a string of at most 2000 characters.");
+    }
+    patch.activePhysioNote = body.activePhysioNote.trim();
+  }
+  if (body.onboardingComplete !== undefined) {
+    if (typeof body.onboardingComplete !== "boolean") {
+      throw new HttpError(400, "onboardingComplete must be true or false.");
+    }
+    patch.onboardingComplete = body.onboardingComplete;
+  }
+
+  return patch;
+}

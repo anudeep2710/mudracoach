@@ -1,110 +1,131 @@
-import { NextRequest, NextResponse } from "next/server";
-import { BoundedCache, resolveSarvamKey, SARVAM_BASE_URL, sarvamHeaders } from "@/lib/sarvam";
+import { NextRequest } from "next/server";
 import { getLanguageByCode } from "@/lib/languages";
+import {
+  badRequest,
+  BoundedCache,
+  liveGate,
+  sarvamFetch,
+  sarvamHeaders,
+  sarvamResponse,
+  thrownFailureReason,
+  upstreamFailureReason,
+} from "@/lib/sarvam";
 
-// Cache synthesized voice cues so repeated form corrections don't burn hackathon credits
-const ttsCache = new BoundedCache<{ audioBase64: string; modelUsed: string }>(120);
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
-// Product 5: Bulbul v4 Flash (Ultra-low-latency <250ms Text-to-Speech in 10 Indian languages)
+// Cache synthesized voice cues so repeated form corrections don't spend credits again.
+const ttsCache = new BoundedCache<{ audioBase64: string; model: string }>(120);
+
+interface TtsData {
+  /** Base64 audio from Bulbul, or null when no audio was synthesized. */
+  audioBase64: string | null;
+  /** When true the client may read `text` aloud with the browser's own speech synthesis instead. */
+  browserSpeechFallback: boolean;
+  text: string;
+  languageCode: string;
+  /** Bulbul model that really produced the audio, or null. */
+  model: string | null;
+  cached: boolean;
+}
+
+function readAudio(data: unknown): string | null {
+  if (typeof data !== "object" || data === null) return null;
+  const record = data as { audios?: unknown; audio?: unknown };
+  if (Array.isArray(record.audios) && typeof record.audios[0] === "string" && record.audios[0]) {
+    return record.audios[0] as string;
+  }
+  return typeof record.audio === "string" && record.audio ? record.audio : null;
+}
+
+// Product 5: Bulbul text-to-speech (v4 flash first, bulbul:v3 fallback) in 10 Indian languages
 // Endpoint: POST https://api.sarvam.ai/text-to-speech
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
+
+  let body: Record<string, unknown>;
   try {
-    const body = await req.json();
-    const { text, languageCode = "hi-IN" } = body;
+    const parsed: unknown = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return badRequest("Body must be a JSON object.");
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return badRequest("Body must be valid JSON.");
+  }
 
-    if (!text || typeof text !== "string") {
-      return NextResponse.json({ error: "Missing text for TTS." }, { status: 400 });
-    }
+  const text = typeof body.text === "string" ? body.text.trim().slice(0, 480) : "";
+  if (!text) return badRequest("Missing text for TTS.");
 
-    const trimmed = text.trim().slice(0, 480);
-    const lang = getLanguageByCode(languageCode);
-    const cacheKey = `${lang.code}:${trimmed}`;
+  const lang = getLanguageByCode(typeof body.languageCode === "string" ? body.languageCode : "hi-IN");
+  const cacheKey = `${lang.code}:${text}`;
 
-    const cached = ttsCache.get(cacheKey);
-    if (cached) {
-      return NextResponse.json({
+  // Cache hits are real Bulbul audio from an earlier call, and cost nothing, so they skip the rate limit.
+  const cached = ttsCache.get(cacheKey);
+  if (cached) {
+    return sarvamResponse<TtsData>({
+      mode: "live",
+      data: {
         audioBase64: cached.audioBase64,
-        cached: true,
-        latencyMs: Date.now() - startedAt,
-        model: cached.modelUsed,
-        product: "Bulbul v4 Flash (Cached)",
-      });
-    }
-
-    const apiKey = resolveSarvamKey(req);
-    if (!apiKey) {
-      return NextResponse.json({
-        audioBase64: null,
-        demoFallback: true,
-        browserSpeechFallback: true,
-        text: trimmed,
+        browserSpeechFallback: false,
+        text,
         languageCode: lang.code,
-        latencyMs: Date.now() - startedAt,
-        product: "Bulbul v4 Flash (Browser Fallback — Add API Key)",
-      });
-    }
+        model: cached.model,
+        cached: true,
+      },
+      latencyMs: Date.now() - startedAt,
+    });
+  }
 
-    // Try bulbul:v4-flash first
-    let modelUsed = "bulbul:v4-flash";
-    let res = await fetch(`${SARVAM_BASE_URL}/text-to-speech`, {
-      method: "POST",
-      headers: sarvamHeaders(apiKey, "application/json"),
-      body: JSON.stringify({
-        text: trimmed,
-        language_code: lang.code,
-        model: "bulbul:v4-flash",
-        speaker: lang.speakerV4,
-      }),
+  const preview = (reason: string) =>
+    sarvamResponse<TtsData>({
+      mode: "preview",
+      reason: `${reason} No Sarvam audio was generated; the browser's built-in voice can read the text instead.`,
+      data: { audioBase64: null, browserSpeechFallback: true, text, languageCode: lang.code, model: null, cached: false },
+      latencyMs: Date.now() - startedAt,
     });
 
-    // Graceful fallback to bulbul:v3 payload shape if v4 speaker/model rejects for a specific language
-    if (!res.ok) {
-      modelUsed = "bulbul:v3";
-      res = await fetch(`${SARVAM_BASE_URL}/text-to-speech`, {
-        method: "POST",
-        headers: sarvamHeaders(apiKey, "application/json"),
-        body: JSON.stringify({
-          inputs: [trimmed],
-          target_language_code: lang.code,
-          model: "bulbul:v3",
-          speaker: lang.speakerV3,
-        }),
+  const gate = liveGate(req);
+  if (!gate.live) return preview(gate.reason);
+
+  const post = (payload: Record<string, unknown>) =>
+    sarvamFetch(
+      "/text-to-speech",
+      { method: "POST", headers: sarvamHeaders(gate.apiKey, "application/json"), body: JSON.stringify(payload) },
+      15000
+    );
+
+  try {
+    let model = "bulbul:v4-flash";
+    let res = await post({
+      text,
+      target_language_code: lang.code,
+      model,
+      speaker: lang.speakerV4,
+    });
+
+    // Fall back to bulbul:v3 when the v4 model or speaker is rejected (not for auth or quota errors).
+    if (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 429) {
+      model = "bulbul:v3";
+      res = await post({
+        text,
+        target_language_code: lang.code,
+        model,
+        speaker: lang.speakerV3,
       });
     }
 
-    const latencyMs = Date.now() - startedAt;
+    if (!res.ok) return preview(await upstreamFailureReason("Bulbul text-to-speech", res));
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return NextResponse.json(
-        {
-          error: `Bulbul TTS error (${res.status}): ${errText.slice(0, 300)}`,
-          browserSpeechFallback: true,
-          latencyMs,
-        },
-        { status: res.status }
-      );
-    }
+    const audioBase64 = readAudio(await res.json());
+    if (!audioBase64) return preview("Bulbul text-to-speech returned no audio.");
 
-    const data = await res.json();
-    const audioBase64: string | null = data?.audios?.[0] || data?.audio || null;
+    ttsCache.set(cacheKey, { audioBase64, model });
 
-    if (audioBase64) {
-      ttsCache.set(cacheKey, { audioBase64, modelUsed });
-    }
-
-    return NextResponse.json({
-      audioBase64,
-      cached: false,
-      latencyMs,
-      model: modelUsed,
-      product: "Bulbul v4 Flash",
+    return sarvamResponse<TtsData>({
+      mode: "live",
+      data: { audioBase64, browserSpeechFallback: false, text, languageCode: lang.code, model, cached: false },
+      latencyMs: Date.now() - startedAt,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "TTS error", latencyMs: Date.now() - startedAt },
-      { status: 500 }
-    );
+    return preview(thrownFailureReason("Bulbul text-to-speech", err));
   }
 }

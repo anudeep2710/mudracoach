@@ -1,78 +1,105 @@
-import { NextRequest, NextResponse } from "next/server";
-import { resolveSarvamKey, SARVAM_BASE_URL, sarvamHeaders } from "@/lib/sarvam";
+import { NextRequest } from "next/server";
+import { isSupportedLanguage } from "@/lib/languages";
+import {
+  badRequest,
+  liveGate,
+  sarvamFetch,
+  sarvamHeaders,
+  sarvamResponse,
+  thrownFailureReason,
+  upstreamFailureReason,
+} from "@/lib/sarvam";
 
-// Product 4: Saaras v4 (Speech-to-Text with Indian codemix support)
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+
+interface SttData {
+  /** What Sarvam heard. Empty string whenever nothing was actually transcribed. */
+  transcript: string;
+  languageCode: string | null;
+  /** Model that produced the transcript, or null in preview mode. */
+  model: string | null;
+}
+
+// Product 4: Saaras (speech-to-text with Indian code-mix support)
 // Endpoint: POST https://api.sarvam.ai/speech-to-text
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
+
+  let formData: FormData;
   try {
-    const formData = await req.formData();
-    const audioFile = formData.get("file") as File | null;
-    const languageCode = (formData.get("language_code") as string | null) || "unknown";
+    formData = await req.formData();
+  } catch {
+    return badRequest("Send the audio as multipart form data with a 'file' field.");
+  }
 
-    if (!audioFile) {
-      return NextResponse.json({ error: "No audio clip uploaded." }, { status: 400 });
-    }
+  const fileEntry = formData.get("file");
+  const audio = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
+  if (!audio) return badRequest("No audio clip uploaded.");
+  if (audio.size > MAX_AUDIO_BYTES) return badRequest("Audio clip is too large. Please keep it under 4 MB.", 413);
 
-    const apiKey = resolveSarvamKey(req);
-    if (!apiKey) {
-      return NextResponse.json({
-        transcript: "Right knee mein thoda dard ho raha hai, easy workout option batao",
-        languageCode: "hi-IN",
-        demoFallback: true,
-        latencyMs: Date.now() - startedAt,
-        product: "Saaras v4 (Demo Fallback)",
-      });
-    }
+  const langEntry = formData.get("language_code");
+  const languageCode = typeof langEntry === "string" && isSupportedLanguage(langEntry) ? langEntry : null;
 
-    const upstream = new FormData();
-    upstream.append("file", audioFile, audioFile.name || "command.webm");
-    upstream.append("model", "saaras:v4");
-    upstream.append("mode", "codemix");
-    if (languageCode && languageCode !== "unknown") {
-      upstream.append("language_code", languageCode);
-    }
-
-    let res = await fetch(`${SARVAM_BASE_URL}/speech-to-text`, {
-      method: "POST",
-      headers: sarvamHeaders(apiKey),
-      body: upstream,
+  // Preview never contains a made-up transcript: an invented sentence here would be treated
+  // as something the user said (e.g. a pain report) and would steer their coaching.
+  const preview = (reason: string) =>
+    sarvamResponse<SttData>({
+      mode: "preview",
+      reason: `${reason} Your audio was not transcribed.`,
+      data: { transcript: "", languageCode, model: null },
+      latencyMs: Date.now() - startedAt,
     });
 
-    // Fallback to saaras:v3 if account hasn't enabled v4
-    if (!res.ok && (res.status === 400 || res.status === 422)) {
-      const fallbackForm = new FormData();
-      fallbackForm.append("file", audioFile, audioFile.name || "command.webm");
-      fallbackForm.append("model", "saaras:v3");
-      fallbackForm.append("mode", "codemix");
-      res = await fetch(`${SARVAM_BASE_URL}/speech-to-text`, {
-        method: "POST",
-        headers: sarvamHeaders(apiKey),
-        body: fallbackForm,
-      });
-    }
+  const gate = liveGate(req);
+  if (!gate.live) return preview(gate.reason);
 
-    const latencyMs = Date.now() - startedAt;
+  const buildForm = (model: string): FormData => {
+    const form = new FormData();
+    form.append("file", audio, audio.name || "command.webm");
+    form.append("model", model);
+    form.append("mode", "codemix");
+    if (languageCode) form.append("language_code", languageCode);
+    return form;
+  };
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return NextResponse.json(
-        { error: `Saaras STT error (${res.status}): ${errText.slice(0, 300)}`, latencyMs },
-        { status: res.status }
+  try {
+    let model = "saaras:v4";
+    let res = await sarvamFetch(
+      "/speech-to-text",
+      { method: "POST", headers: sarvamHeaders(gate.apiKey), body: buildForm(model) },
+      20000
+    );
+
+    // Retry on saaras:v3 if this account or request shape does not accept v4.
+    if (res.status === 400 || res.status === 422) {
+      model = "saaras:v3";
+      res = await sarvamFetch(
+        "/speech-to-text",
+        { method: "POST", headers: sarvamHeaders(gate.apiKey), body: buildForm(model) },
+        20000
       );
     }
 
-    const data = await res.json();
-    return NextResponse.json({
-      transcript: data?.transcript || "",
-      languageCode: data?.language_code || languageCode,
-      latencyMs,
-      product: "Saaras v4 (Codemix STT)",
+    if (!res.ok) return preview(await upstreamFailureReason("Saaras speech-to-text", res));
+
+    const data = (await res.json()) as { transcript?: unknown; language_code?: unknown } | null;
+    const transcript = typeof data?.transcript === "string" ? data.transcript.trim() : "";
+
+    return sarvamResponse<SttData>({
+      mode: "live",
+      // An empty transcript from a real call is a real result (silence / unclear audio), so it stays "live".
+      ...(transcript ? {} : { reason: "Saaras heard no clear speech in this clip." }),
+      data: {
+        transcript,
+        languageCode: typeof data?.language_code === "string" ? data.language_code : languageCode,
+        model,
+      },
+      latencyMs: Date.now() - startedAt,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "STT error", latencyMs: Date.now() - startedAt },
-      { status: 500 }
-    );
+    return preview(thrownFailureReason("Saaras speech-to-text", err));
   }
 }

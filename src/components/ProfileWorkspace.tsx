@@ -1,0 +1,374 @@
+"use client";
+
+import React, { useState } from "react";
+import { Check, LogOut } from "lucide-react";
+import { INJURY_OPTIONS } from "@/components/AuthGate";
+import type { AuthActionResult } from "@/hooks/useAuth";
+import { initialsOf, langTag, sentenceCase } from "@/lib/format";
+import { INDIAN_LANGUAGES } from "@/lib/languages";
+import type { ProfilePatch, UserProfile } from "@/lib/types";
+
+interface ProfileWorkspaceProps {
+  user: UserProfile;
+  busy: boolean;
+  onUpdateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
+  onUpgradeGuest: (input: { email: string; password: string; fullName: string }) => Promise<AuthActionResult>;
+  onSignOut: () => Promise<void>;
+}
+
+export default function ProfileWorkspace({
+  user,
+  busy,
+  onUpdateProfile,
+  onUpgradeGuest,
+  onSignOut,
+}: ProfileWorkspaceProps) {
+  const [fullName, setFullName] = useState(user.fullName);
+  const [preferredLanguage, setPreferredLanguage] = useState(user.preferredLanguage);
+  const [coachingTone, setCoachingTone] = useState(user.coachingTone);
+  const [workoutSetting, setWorkoutSetting] = useState(user.workoutSetting);
+  const [fitnessGoal, setFitnessGoal] = useState(user.fitnessGoal);
+  const [experienceLevel, setExperienceLevel] = useState(user.experienceLevel);
+  const [dietPreference, setDietPreference] = useState(user.dietPreference);
+  const [age, setAge] = useState<string>(user.age !== null ? String(user.age) : "");
+  const [heightCm, setHeightCm] = useState<string>(user.heightCm !== null ? String(user.heightCm) : "");
+  const [weightKg, setWeightKg] = useState<string>(user.weightKg !== null ? String(user.weightKg) : "");
+  const [injuryFlags, setInjuryFlags] = useState<string[]>(user.injuryFlags);
+  const [activePhysioNote, setActivePhysioNote] = useState(user.activePhysioNote);
+  const [savedToast, setSavedToast] = useState(false);
+
+  // Guest-to-account upgrade state
+  const [upgradeEmail, setUpgradeEmail] = useState("");
+  const [upgradePassword, setUpgradePassword] = useState("");
+  const [upgradeMsg, setUpgradeMsg] = useState<string | null>(null);
+
+  const toggleInjury = (flag: string) => {
+    setInjuryFlags((prev) => (prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]));
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavedToast(false);
+    const toInt = (val: string) => {
+      const n = Number(val);
+      return val.trim() && Number.isFinite(n) ? Math.round(n) : null;
+    };
+
+    const res = await onUpdateProfile({
+      fullName: fullName.trim() || user.fullName,
+      preferredLanguage,
+      coachingTone,
+      workoutSetting,
+      fitnessGoal,
+      experienceLevel,
+      dietPreference,
+      age: toInt(age),
+      heightCm: toInt(heightCm),
+      weightKg: toInt(weightKg),
+      injuryFlags,
+      activePhysioNote,
+      onboardingComplete: true,
+    });
+    if (res.ok) {
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 3000);
+    }
+  };
+
+  const handleUpgrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUpgradeMsg(null);
+    if (!upgradeEmail.trim() || upgradePassword.length < 6) {
+      setUpgradeMsg("Enter a valid email and a password of at least 6 characters");
+      return;
+    }
+    const res = await onUpgradeGuest({
+      email: upgradeEmail.trim(),
+      password: upgradePassword,
+      fullName: fullName.trim() || "Athlete",
+    });
+    if (res.ok) {
+      setUpgradeEmail("");
+      setUpgradePassword("");
+      setUpgradeMsg("Account created. Your sets and scans are now synced");
+    } else {
+      setUpgradeMsg(res.error);
+    }
+  };
+
+  return (
+    <div className="max-w-4xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="flex size-12 items-center justify-center rounded-xl bg-ink text-base font-medium text-white">
+            {initialsOf(user.fullName)}
+          </div>
+          <div>
+            <h1 className="page-title">{user.fullName}</h1>
+            <p className="mt-1 text-[13px] text-ink-2">
+              {user.isGuest ? "Guest session. Create an account below to sync across devices" : user.email}
+            </p>
+          </div>
+        </div>
+
+        <button type="button" onClick={() => void onSignOut()} disabled={busy} className="btn btn-secondary">
+          <LogOut className="text-ink-3" />
+          Sign out
+        </button>
+      </div>
+
+      {user.isGuest && (
+        <form onSubmit={handleUpgrade} className="card space-y-3 p-5">
+          <div>
+            <h2 className="section-title">Keep your workouts</h2>
+            <p className="text-[13px] text-ink-2">Turn this guest session into an account so your history is saved</p>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              type="email"
+              aria-label="Email"
+              value={upgradeEmail}
+              onChange={(e) => setUpgradeEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="field"
+            />
+            <input
+              type="password"
+              aria-label="Password"
+              value={upgradePassword}
+              onChange={(e) => setUpgradePassword(e.target.value)}
+              placeholder="Password, 6 or more characters"
+              className="field"
+            />
+            <button type="submit" disabled={busy} className="btn btn-primary h-10">
+              Create account
+            </button>
+          </div>
+          {upgradeMsg && (
+            <p role="status" className="text-[13px] text-ink-2">
+              {upgradeMsg}
+            </p>
+          )}
+        </form>
+      )}
+
+      <form onSubmit={handleSave} className="space-y-6">
+        <section className="card space-y-4 p-5">
+          <div>
+            <h2 className="section-title">Joint protection</h2>
+            <p className="text-[13px] text-ink-2">
+              Any joint you select tightens the safe angle limits in the live pose check and guides Sarvam Prism and
+              105B exercise swaps.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {INJURY_OPTIONS.map((flag) => {
+              const selected = injuryFlags.includes(flag);
+              return (
+                <button
+                  key={flag}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleInjury(flag)}
+                  className="chip"
+                >
+                  {selected && <Check className="text-accent-ink" />}
+                  {sentenceCase(flag)}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-physio">
+              Active physio or doctor constraint
+            </label>
+            <textarea
+              id="prof-physio"
+              rows={2}
+              value={activePhysioNote}
+              onChange={(e) => setActivePhysioNote(e.target.value)}
+              placeholder="Avoid deep knee flexion past 90 degrees; mild L4-L5 lower back strain"
+              className="field"
+            />
+          </div>
+        </section>
+
+        <section className="card grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-name">
+              Display name
+            </label>
+            <input
+              id="prof-name"
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className="field"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-lang">
+              Coaching language
+            </label>
+            <select
+              id="prof-lang"
+              value={preferredLanguage}
+              onChange={(e) => setPreferredLanguage(e.target.value)}
+              className="field"
+            >
+              {INDIAN_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code} lang={langTag(l.code)}>
+                  {l.nativeName} ({l.name})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-tone">
+              Spotter tone
+            </label>
+            <select
+              id="prof-tone"
+              value={coachingTone}
+              onChange={(e) => setCoachingTone(e.target.value)}
+              className="field"
+            >
+              <option value="supportive">Supportive trainer</option>
+              <option value="tough_love">Strict akhada spotter</option>
+              <option value="calm">Calm physio rehab</option>
+              <option value="energetic">High-energy coach</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-setting">
+              Training setting
+            </label>
+            <select
+              id="prof-setting"
+              value={workoutSetting}
+              onChange={(e) => setWorkoutSetting(e.target.value)}
+              className="field"
+            >
+              <option value="local_gym">Local gym</option>
+              <option value="home_no_equipment">Home, bodyweight</option>
+              <option value="home_basic_equipment">Home, dumbbells or bands</option>
+              <option value="outdoor_park">Outdoor or park</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-goal">
+              Primary goal
+            </label>
+            <select
+              id="prof-goal"
+              value={fitnessGoal}
+              onChange={(e) => setFitnessGoal(e.target.value)}
+              className="field"
+            >
+              <option value="build_strength">Build strength</option>
+              <option value="lose_fat">Lose fat</option>
+              <option value="improve_mobility">Fix posture and mobility</option>
+              <option value="rehab_recovery">Injury rehab</option>
+              <option value="general_fitness">General fitness</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="label" htmlFor="prof-diet">
+              Diet
+            </label>
+            <select
+              id="prof-diet"
+              value={dietPreference}
+              onChange={(e) => setDietPreference(e.target.value)}
+              className="field"
+            >
+              <option value="veg">Vegetarian ghar-ka-khana</option>
+              <option value="eggetarian">Eggetarian</option>
+              <option value="non_veg">Non-veg Indian</option>
+              <option value="vegan">Vegan</option>
+              <option value="jain">Jain</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-age">
+                Age
+              </label>
+              <input
+                id="prof-age"
+                type="number"
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                placeholder="23"
+                className="field figure font-normal"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-height">
+                Height, cm
+              </label>
+              <input
+                id="prof-height"
+                type="number"
+                value={heightCm}
+                onChange={(e) => setHeightCm(e.target.value)}
+                placeholder="174"
+                className="field figure font-normal"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-weight">
+                Weight, kg
+              </label>
+              <input
+                id="prof-weight"
+                type="number"
+                value={weightKg}
+                onChange={(e) => setWeightKg(e.target.value)}
+                placeholder="70"
+                className="field figure font-normal"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1 sm:col-span-2">
+            <div className="label" id="prof-exp">
+              Experience
+            </div>
+            <div className="seg" role="group" aria-labelledby="prof-exp">
+              {(["beginner", "intermediate", "advanced"] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  aria-pressed={experienceLevel === lvl}
+                  onClick={() => setExperienceLevel(lvl)}
+                >
+                  {sentenceCase(lvl)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <div className="flex items-center gap-4">
+          <button type="submit" disabled={busy} className="btn btn-primary btn-lg">
+            {busy ? "Saving" : "Save profile"}
+          </button>
+          {savedToast && (
+            <span role="status" className="inline-flex items-center gap-2 text-[13px] text-ink-2">
+              <Check className="text-ok" />
+              Saved and synced to the live spotter
+            </span>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}

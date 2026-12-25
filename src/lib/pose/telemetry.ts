@@ -1,0 +1,90 @@
+// The single pose state shared by the canvas drawing, the on-screen numbers and the coach.
+
+import type { PoseMetrics } from "./angles";
+import { holdSeconds, type RepCounterState } from "./repCounter";
+import type { CueKey, ExerciseName, FormEvaluation, FormStatus } from "./rules";
+
+export type PoseSource = "demo" | "live";
+
+export interface PoseTelemetry {
+  exercise: ExerciseName;
+  /** "demo" = synthetic guided-demo figure (never the user's own movement). "live" = the user's camera. */
+  source: PoseSource;
+  /** True when the joints this exercise needs were actually seen in the frame. */
+  tracked: boolean;
+  status: FormStatus;
+  cueKey: CueKey;
+  formHint: string;
+  /** True when thresholds were tightened by the user's injury flags. */
+  personalized: boolean;
+  primaryMetricLabel: string;
+  primaryMetricValue: number | null;
+  secondaryMetricLabel: string;
+  secondaryMetricValue: number | null;
+  kneeAngle: number | null;
+  /** Server convention: 90 = upright. */
+  backAngle: number | null;
+  elbowAngle: number | null;
+  shoulderSymmetry: number | null;
+  reps: number;
+  /** Desk Posture: current good-posture streak, in seconds. */
+  holdSeconds: number;
+  /** Deepest primary angle of the last completed rep (the truthful number to send for a rep). */
+  lastRepBottomAngle: number | null;
+  lastRepMinBackAngle: number | null;
+}
+
+/** Before any frame has been processed: zero reps, nothing measured, nothing invented. */
+export function initialTelemetry(exercise: ExerciseName, source: PoseSource = "demo"): PoseTelemetry {
+  return {
+    exercise,
+    source,
+    tracked: false,
+    status: "good",
+    cueKey: "body_not_visible",
+    formHint: "",
+    personalized: false,
+    primaryMetricLabel: "",
+    primaryMetricValue: null,
+    secondaryMetricLabel: "",
+    secondaryMetricValue: null,
+    kneeAngle: null,
+    backAngle: null,
+    elbowAngle: null,
+    shoulderSymmetry: null,
+    reps: 0,
+    holdSeconds: 0,
+    lastRepBottomAngle: null,
+    lastRepMinBackAngle: null,
+  };
+}
+
+export function buildTelemetry(
+  exercise: ExerciseName,
+  source: PoseSource,
+  metrics: PoseMetrics,
+  evaluation: FormEvaluation,
+  counter: RepCounterState
+): PoseTelemetry {
+  return {
+    exercise,
+    source,
+    tracked: evaluation.measurable,
+    status: evaluation.status,
+    cueKey: evaluation.cueKey,
+    formHint: evaluation.formHint,
+    personalized: evaluation.personalized,
+    primaryMetricLabel: evaluation.primaryMetricLabel,
+    primaryMetricValue: evaluation.primaryMetricValue,
+    secondaryMetricLabel: evaluation.secondaryMetricLabel,
+    secondaryMetricValue: evaluation.secondaryMetricValue,
+    kneeAngle: metrics.kneeAngle,
+    backAngle: metrics.backAngle,
+    elbowAngle: metrics.elbowAngle,
+    shoulderSymmetry: metrics.shoulderSymmetry,
+    reps: counter.reps,
+    holdSeconds: holdSeconds(counter),
+    lastRepBottomAngle: counter.lastRep?.bottomAngle ?? null,
+    lastRepMinBackAngle: counter.lastRep?.minBackAngle ?? null,
+  };
+}

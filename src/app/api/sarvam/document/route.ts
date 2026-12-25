@@ -1,170 +1,268 @@
-import { NextRequest, NextResponse } from "next/server";
-import { resolveSarvamKey, SARVAM_BASE_URL, sarvamHeaders } from "@/lib/sarvam";
+import { NextRequest } from "next/server";
+import {
+  badRequest,
+  getSarvamKey,
+  liveGate,
+  sarvamFetch,
+  sarvamHeaders,
+  sarvamResponse,
+  thrownFailureReason,
+  upstreamFailureReason,
+} from "@/lib/sarvam";
 
-// Product 3: Sarvam Document AI (Sarvam Vision)
-// Endpoint: POST https://api.sarvam.ai/doc-ai/v1/job/parse -> poll /status -> fetch /results
-function extractReadableText(resultsJson: unknown): string {
-  if (!resultsJson) return "";
-  if (typeof resultsJson === "string") return resultsJson;
-  const obj = resultsJson as Record<string, unknown>;
-  if (typeof obj.markdown === "string") return obj.markdown;
-  if (typeof obj.text === "string") return obj.text;
-  if (Array.isArray(obj.pages)) {
-    return obj.pages
-      .map((p: Record<string, unknown>) => {
+export const dynamic = "force-dynamic";
+// Document AI is an async job (submit -> poll -> fetch results), so this route needs a longer budget.
+export const maxDuration = 60;
+
+const MAX_FILE_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel rejects request bodies above ~4.5 MB)
+const POLL_DEADLINE_MS = 40000; // stop polling well before maxDuration
+const TOTAL_BUDGET_MS = 56000; // everything, including the final results fetch, must end before 60 s
+const POLL_INTERVAL_MS = 1500;
+const MAX_TEXT_CHARS = 8000;
+
+interface DocumentData {
+  title: string;
+  /** Text read from the document. Empty string whenever nothing was actually read. */
+  extractedText: string;
+  redFlags: string[];
+  guidance: string[];
+  /** True only when Sarvam Document AI really parsed the uploaded file. */
+  parsed: boolean;
+  source: "upload" | "sample";
+  jobId?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function blockText(blocks: unknown[]): string {
+  return blocks
+    .map((b) => {
+      if (!isRecord(b)) return "";
+      if (typeof b.text === "string") return b.text;
+      if (typeof b.content === "string") return b.content;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Pulls human-readable text out of a Document AI result. Returns "" when no text is found (never raw JSON). */
+function extractReadableText(result: unknown): string {
+  if (typeof result === "string") return result;
+  if (!isRecord(result)) return "";
+  if (typeof result.markdown === "string") return result.markdown;
+  if (typeof result.text === "string") return result.text;
+  if (Array.isArray(result.pages)) {
+    return (result.pages as unknown[])
+      .map((p) => {
+        if (!isRecord(p)) return "";
         if (typeof p.markdown === "string") return p.markdown;
         if (typeof p.text === "string") return p.text;
-        if (Array.isArray(p.blocks)) {
-          return p.blocks
-            .map((b: Record<string, unknown>) => b.text || b.content || "")
-            .filter(Boolean)
-            .join("\n");
-        }
-        return "";
+        return Array.isArray(p.blocks) ? blockText(p.blocks as unknown[]) : "";
       })
       .filter(Boolean)
       .join("\n\n");
   }
-  if (Array.isArray(obj.blocks)) {
-    return obj.blocks
-      .map((b: Record<string, unknown>) => b.text || b.content || "")
-      .filter(Boolean)
-      .join("\n");
-  }
-  return JSON.stringify(resultsJson).slice(0, 3500);
+  if (Array.isArray(result.blocks)) return blockText(result.blocks as unknown[]);
+  return "";
 }
 
+// Built-in sample documents so the scanner can be tried without uploading anything.
+// These are fixed demo texts. They are always returned as mode "preview" and never describe the user's own health.
+const SAMPLE_DOCS: Record<string, { title: string; extractedText: string; redFlags: string[]; guidance: string[] }> = {
+  blood_report: {
+    title: "Indian Diagnostic Lab Report (Sample)",
+    extractedText:
+      "25-OH Vitamin D: 13.8 ng/mL (Deficient <20) | Vitamin B12: 185 pg/mL (Low) | HbA1c: 6.1% (Prediabetic range) | Fasting Glucose: 108 mg/dL | Uric Acid: 6.4 mg/dL.",
+    redFlags: ["Vitamin D deficient (13.8 ng/mL)", "Vitamin B12 low (185 pg/mL)", "HbA1c 6.1% (prediabetic range)"],
+    guidance: [
+      "Low Vitamin D: favour low-impact strength work and morning sunlight; build up spine loading gradually.",
+      "Borderline HbA1c: add a 15-minute walk after dinner and prefer dal, paneer or curd over refined snacks.",
+      "Low B12: muscles may tire sooner, so keep rest intervals around 75-90 seconds.",
+    ],
+  },
+  food_label: {
+    title: "Indian 'Healthy' Masala Oats / Biscuit Label (Sample)",
+    extractedText:
+      "Per 100g: Energy 462 kcal | Carbohydrates 68g (Added Sugar 19.5g) | Protein 6.4g | Total Fat 18.2g (Palm Oil / Saturated Fat 8.9g) | Sodium 740mg.",
+    redFlags: ["Added sugar 19.5 g per 100 g", "Saturated fat 8.9 g per 100 g (palm oil)", "Only 6.4 g protein per 100 g"],
+    guidance: [
+      "High sugar and palm oil with little protein: treat as an occasional snack, not a health food.",
+      "Home-food swap: 2 moong dal chillas with 50 g paneer (about 22 g protein, very little sugar).",
+    ],
+  },
+  physio_note: {
+    title: "Physiotherapist Note (Sample)",
+    extractedText:
+      "Dx: Right knee patellofemoral pain. Avoid deep squats beyond 90 degrees and jumping for 4 weeks. Allowed: wall sits, straight-leg raises, glute bridges. Ice 10 min after exercise. Review in 4 weeks.",
+    redFlags: ["Right knee patellofemoral pain", "No deep squats beyond 90 degrees for 4 weeks", "No jumping for 4 weeks"],
+    guidance: [
+      "Use wall sits, straight-leg raises and glute bridges in place of deep squats.",
+      "Stop and rest if knee pain increases during a set.",
+    ],
+  },
+};
+
+// Product 3: Sarvam Document AI (Sarvam Vision)
+// Endpoint: POST https://api.sarvam.ai/doc-ai/v1/job/parse -> poll /status -> fetch /results
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
+
+  // Cheap early rejection using the declared size, before the body is read into memory.
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_FILE_BYTES + 64 * 1024) {
+    return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
+  }
+
+  let formData: FormData;
   try {
-    const formData = await req.formData();
-    const file = formData.get("file") as File | null;
-    const sampleType = (formData.get("sampleType") as string | null) || "";
+    formData = await req.formData();
+  } catch {
+    return badRequest("Send the document as multipart form data with a 'file' field.");
+  }
 
-    const apiKey = resolveSarvamKey(req);
+  const fileEntry = formData.get("file");
+  // A non-string form entry is a File; checked this way so it does not depend on a global `File`.
+  const file = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
+  const sampleEntry = formData.get("sampleType");
+  const sampleType = typeof sampleEntry === "string" ? sampleEntry : "";
 
-    // Sample Indian lab/food presets so judges can test immediately even without uploading a personal PDF
-    if (!file && sampleType) {
-      const sampleDocs: Record<string, { title: string; extractedText: string; summary: string[] }> = {
-        blood_report: {
-          title: "Indian Diagnostic Lab Report (Sample)",
-          extractedText:
-            "25-OH Vitamin D: 13.8 ng/mL (Deficient <20) | Vitamin B12: 185 pg/mL (Low) | HbA1c: 6.1% (Prediabetic range) | Fasting Glucose: 108 mg/dL | Uric Acid: 6.4 mg/dL.",
-          summary: [
-            "Vitamin D deficient (13.8 ng/mL): prioritize low-impact strength + 15 min morning sunlight; avoid maximal axial spine loading initially.",
-            "HbA1c 6.1% (borderline): add a 15-min post-dinner walk & swap white rice/biscuits for dal + paneer/curd.",
-            "Low B12 (185 pg/mL): expect faster muscle fatigue — keep rest intervals at 75–90s.",
-          ],
-        },
-        food_label: {
-          title: "Indian 'Healthy' Masala Oats / Biscuit Label (Sample)",
-          extractedText:
-            "Per 100g: Energy 462 kcal | Carbohydrates 68g (Added Sugar 19.5g) | Protein 6.4g | Total Fat 18.2g (Palm Oil / Saturated Fat 8.9g) | Sodium 740mg.",
-          summary: [
-            "Hidden Sugar & Palm Oil Alert: 19.5g sugar + 8.9g saturated fat per 100g with only 6.4g protein.",
-            "Ghar-ka-Khana Swap: 2 Moong Dal Chillas + 50g Paneer (~22g protein, <2g sugar, zero palm oil).",
-          ],
-        },
-      };
+  if (!file && sampleType) {
+    const picked = SAMPLE_DOCS[sampleType];
+    if (!picked) return badRequest(`Unknown sampleType. Use one of: ${Object.keys(SAMPLE_DOCS).join(", ")}.`);
+    return sarvamResponse<DocumentData>({
+      mode: "preview",
+      reason: "This is a built-in sample document, not a scan of your own file and not your health data.",
+      data: { ...picked, parsed: false, source: "sample" },
+      latencyMs: Date.now() - startedAt,
+    });
+  }
 
-      const picked = sampleDocs[sampleType] || sampleDocs.blood_report;
-      return NextResponse.json({
-        ...picked,
-        latencyMs: Date.now() - startedAt,
-        product: "Document AI (Sample Preset)",
-      });
-    }
+  if (!file) return badRequest("Please attach a PDF or image file.");
+  if (file.size > MAX_FILE_BYTES) return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
+  if (file.type && file.type !== "application/pdf" && !file.type.startsWith("image/")) {
+    return badRequest("Unsupported file type. Please upload a PDF or an image.");
+  }
 
-    if (!file) {
-      return NextResponse.json({ error: "Please attach a PDF or image file." }, { status: 400 });
-    }
+  const title = (file.name || "Uploaded document").slice(0, 200);
 
-    if (!apiKey) {
-      return NextResponse.json({
-        title: file.name,
-        extractedText: `[Demo Preview — Add SARVAM_API_KEY to run live Sarvam Vision OCR on ${file.name}] Sample parsed metrics: Vitamin D 14 ng/mL (Low), HbA1c 6.0%, Protein 7g/serving.`,
-        summary: [
-          "Add your Sarvam Indus API key to parse any real Indian blood report, physio Rx, or food packet with Document AI (Sarvam Vision).",
-        ],
-        demoFallback: true,
-        latencyMs: Date.now() - startedAt,
-        product: "Document AI (Demo Fallback)",
-      });
-    }
-
-    const upstreamForm = new FormData();
-    upstreamForm.append("file", file, file.name);
-    upstreamForm.append("output_format", "md");
-
-    const createRes = await fetch(`${SARVAM_BASE_URL}/doc-ai/v1/job/parse`, {
-      method: "POST",
-      headers: sarvamHeaders(apiKey),
-      body: upstreamForm,
+  // Preview for a real upload never contains extracted values: nothing was read, so nothing is shown.
+  const preview = (reason: string, jobId?: string) =>
+    sarvamResponse<DocumentData>({
+      mode: "preview",
+      reason,
+      data: {
+        title,
+        extractedText: "",
+        redFlags: [],
+        guidance: [],
+        parsed: false,
+        source: "upload",
+        ...(jobId ? { jobId } : {}),
+      },
+      latencyMs: Date.now() - startedAt,
     });
 
+  if (getSarvamKey() === null) {
+    return preview(
+      "Connect Sarvam to parse real documents (set SARVAM_API_KEY on the server). Your file was not read and no values were extracted from it."
+    );
+  }
+  const gate = liveGate(req);
+  if (!gate.live) {
+    // Rate limited: still nothing was read, and nothing is invented.
+    return preview(`${gate.reason} Your file was not read and no values were extracted from it.`);
+  }
+  const apiKey = gate.apiKey;
+
+  try {
+    const upstreamForm = new FormData();
+    upstreamForm.append("file", file, file.name || "document");
+    upstreamForm.append("output_format", "md");
+
+    const createRes = await sarvamFetch(
+      "/doc-ai/v1/job/parse",
+      { method: "POST", headers: sarvamHeaders(apiKey), body: upstreamForm },
+      20000
+    );
     if (!createRes.ok) {
-      const errText = await createRes.text();
-      return NextResponse.json(
-        { error: `Document AI submit error (${createRes.status}): ${errText.slice(0, 300)}` },
-        { status: createRes.status }
-      );
+      return preview(`${await upstreamFailureReason("Sarvam Document AI", createRes)} Your file was not parsed.`);
     }
 
-    const jobData = await createRes.json();
-    const jobId: string | undefined = jobData?.job_id;
+    const jobData: unknown = await createRes.json();
+    const job = isRecord(jobData) ? jobData : {};
+    const jobId = typeof job.job_id === "string" ? job.job_id : "";
+
+    const live = (text: string, id?: string) =>
+      sarvamResponse<DocumentData>({
+        mode: "live",
+        data: {
+          title,
+          extractedText: text.slice(0, MAX_TEXT_CHARS),
+          // This route only reads the document. Interpretation (red flags, guidance) is a separate step.
+          redFlags: [],
+          guidance: [],
+          parsed: true,
+          source: "upload",
+          ...(id ? { jobId: id } : {}),
+        },
+        latencyMs: Date.now() - startedAt,
+      });
 
     if (!jobId) {
-      const immediateText = extractReadableText(jobData);
-      return NextResponse.json({
-        title: file.name,
-        extractedText: immediateText,
-        latencyMs: Date.now() - startedAt,
-        product: "Document AI (Sarvam Vision)",
-      });
+      // Some responses carry the parsed text directly instead of a job id.
+      const immediate = extractReadableText(jobData).trim();
+      if (!immediate) return preview("Sarvam Document AI did not return any readable text for this file.");
+      return live(immediate);
     }
 
-    // Poll job status up to ~25 seconds
-    let status = jobData?.status || "pending";
-    for (let attempt = 0; attempt < 20; attempt++) {
-      if (["completed", "partially_completed", "failed", "rejected"].includes(status)) {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 1250));
-      const statusRes = await fetch(`${SARVAM_BASE_URL}/doc-ai/v1/job/${jobId}/status`, {
-        headers: sarvamHeaders(apiKey),
-      });
-      if (statusRes.ok) {
-        const sData = await statusRes.json();
-        status = sData?.status || status;
+    let status = typeof job.status === "string" ? job.status.toLowerCase() : "pending";
+    const finished = ["completed", "partially_completed", "failed", "rejected"];
+    const safeId = encodeURIComponent(jobId);
+
+    while (!finished.includes(status) && Date.now() - startedAt < POLL_DEADLINE_MS) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+      try {
+        const statusRes = await sarvamFetch(`/doc-ai/v1/job/${safeId}/status`, { headers: sarvamHeaders(apiKey) }, 8000);
+        if (statusRes.ok) {
+          const statusData: unknown = await statusRes.json();
+          if (isRecord(statusData) && typeof statusData.status === "string") status = statusData.status.toLowerCase();
+        }
+      } catch {
+        // A single failed poll is not fatal; keep polling until the deadline.
       }
     }
 
     if (status === "failed" || status === "rejected") {
-      return NextResponse.json(
-        { error: `Document AI job ${jobId} ended with status: ${status}` },
-        { status: 422 }
-      );
+      return preview(`Sarvam Document AI could not parse this file (job ${status}). Try a clearer scan or a PDF.`, jobId);
+    }
+    if (!finished.includes(status)) {
+      return preview("Sarvam Document AI is still processing this file. Please try again in a moment.", jobId);
     }
 
-    const resultsRes = await fetch(`${SARVAM_BASE_URL}/doc-ai/v1/job/${jobId}/results`, {
-      headers: sarvamHeaders(apiKey),
-    });
-
-    const resultsJson = resultsRes.ok ? await resultsRes.json() : { job_id: jobId, status };
-    const extractedText = extractReadableText(resultsJson).slice(0, 4000);
-
-    return NextResponse.json({
-      title: file.name,
-      jobId,
-      status,
-      extractedText: extractedText || "Document parsed successfully (no text blocks found).",
-      latencyMs: Date.now() - startedAt,
-      product: "Document AI (Sarvam Vision)",
-    });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Document AI error", latencyMs: Date.now() - startedAt },
-      { status: 500 }
+    // Worst case so far is ~49.5 s (last poll starts just before 40 s: 1.5 s wait + 8 s timeout).
+    const remaining = TOTAL_BUDGET_MS - (Date.now() - startedAt);
+    const resultsTimeout = Math.max(3000, Math.min(15000, remaining));
+    const resultsRes = await sarvamFetch(
+      `/doc-ai/v1/job/${safeId}/results`,
+      { headers: sarvamHeaders(apiKey) },
+      resultsTimeout
     );
+    if (!resultsRes.ok) {
+      return preview(`${await upstreamFailureReason("Sarvam Document AI", resultsRes)} The parsed text could not be fetched.`, jobId);
+    }
+
+    const contentType = resultsRes.headers.get("content-type") ?? "";
+    const results: unknown = contentType.includes("json") ? await resultsRes.json() : await resultsRes.text();
+    const extractedText = extractReadableText(results).trim();
+    if (!extractedText) {
+      return preview("Sarvam Document AI finished, but no readable text was found in this file.", jobId);
+    }
+
+    return live(extractedText, jobId);
+  } catch (err) {
+    return preview(`${thrownFailureReason("Sarvam Document AI", err)} Your file was not parsed.`);
   }
 }

@@ -1,35 +1,468 @@
 @import "tailwindcss";
 
+/*
+  Design tokens. One near-grey ramp, three text roles, one accent (akhada terracotta),
+  toned semantic colours, and a dark mat-coloured stage for the pose viewport.
+  Redesigned with unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
+*/
+@theme inline {
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, "Noto Sans", sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@theme {
+  --color-page: #f8f7f5;
+  --color-surface: #ffffff;
+  --color-raised: #f1f0ed;
+  --color-line: rgb(28 26 24 / 0.09);
+  --color-line-strong: rgb(28 26 24 / 0.18);
+
+  --color-ink: #1c1a18;
+  --color-ink-2: #57534e;
+  --color-ink-3: #76716b;
+
+  --color-accent: #c84b31;
+  --color-accent-ink: #a83a22;
+  --color-accent-soft: rgb(200 75 49 / 0.08);
+
+  --color-ok: #1e6b52;
+  --color-warn: #8f5a00;
+  --color-warn-fill: #c27803;
+  --color-bad: #b42318;
+
+  --color-stage: #161513;
+  --color-stage-raised: #262421;
+  --color-stage-line: rgb(239 233 222 / 0.12);
+  --color-stage-ink: #efe9de;
+  --color-stage-ink-2: #aaa398;
+  --color-stage-ok: #4cc38a;
+  --color-stage-warn: #e2a336;
+  --color-stage-bad: #e5484d;
+
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.06);
+}
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+}
+
+html,
+body {
+  background-color: var(--color-page);
+  color: var(--color-ink);
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
 }
 
 body {
-  background-color: #070b14;
-  color: #f8fafc;
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
 }
 
-.hud-grid {
-  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
-  background-size: 22px 22px;
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
 }
 
-@keyframes pulse-ring {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.6);
+::selection {
+  background-color: rgb(200 75 49 / 0.16);
+}
+
+/* One icon set, one size, one stroke. Icons take the colour of their text role. */
+.lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  flex-shrink: 0;
+}
+
+.tabbar .lucide {
+  width: 20px;
+  height: 20px;
+}
+
+@layer components {
+  /* Type roles */
+  .page-title {
+    font-size: 24px;
+    line-height: 28px;
+    font-weight: 500;
   }
-  70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 12px rgba(249, 115, 22, 0);
+  @media (min-width: 640px) {
+    .page-title {
+      font-size: 28px;
+      line-height: 32px;
+    }
   }
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0);
+  .page-sub {
+    margin-top: 8px;
+    max-width: 40rem;
+    color: var(--color-ink-2);
+  }
+  .section-title {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 500;
+  }
+  .label {
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--color-ink-2);
+  }
+  .meta {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--color-ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .figure {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Native-script text falls back to the system face, so give it room. */
+  .native {
+    line-height: 1.6;
+    letter-spacing: 0;
+  }
+
+  /* Surfaces */
+  .card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+  }
+  .well {
+    background-color: var(--color-raised);
+    border-radius: 8px;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition-property: background-color, border-color, color, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-ui);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-sm {
+    height: 32px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .btn-lg {
+    height: 44px;
+    padding: 0 20px;
+  }
+  .btn-square {
+    width: 36px;
+    padding: 0;
+  }
+  .btn-sm.btn-square {
+    width: 32px;
+  }
+  .btn-primary {
+    background-color: var(--color-ink);
+    color: #ffffff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: #33302c;
+  }
+  .btn-primary[data-live="true"] {
+    background-color: var(--color-accent);
+  }
+  .btn-secondary {
+    background-color: var(--color-surface);
+    border-color: var(--color-line-strong);
+    color: var(--color-ink);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background-color: var(--color-raised);
+  }
+  .btn-ghost {
+    color: var(--color-ink-2);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background-color: var(--color-raised);
+    color: var(--color-ink);
+  }
+  .btn-stage {
+    background-color: var(--color-stage-raised);
+    border-color: var(--color-stage-line);
+    color: var(--color-stage-ink);
+  }
+  .btn-stage:hover:not(:disabled) {
+    background-color: #33302c;
+  }
+  @media (pointer: coarse) {
+    .btn {
+      min-height: 44px;
+    }
+    .btn-sm {
+      min-height: 40px;
+    }
+    .btn-square {
+      min-width: 44px;
+    }
+    .btn-sm.btn-square {
+      min-width: 40px;
+    }
+  }
+
+  /* Form fields */
+  .field {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-line-strong);
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--color-ink);
+    transition-property: border-color;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-ui);
+  }
+  textarea.field {
+    height: auto;
+    padding: 8px 12px;
+  }
+  .field::placeholder {
+    color: var(--color-ink-3);
+  }
+  .field:hover {
+    border-color: rgb(28 26 24 / 0.32);
+  }
+  .field:focus {
+    border-color: var(--color-ink);
+    outline: none;
+  }
+  @media (pointer: coarse) {
+    .field {
+      height: 44px;
+      font-size: 16px;
+    }
+  }
+
+  /* Selectable chip and option. Selection is the accent's job. */
+  .chip,
+  .option {
+    border: 1px solid var(--color-line-strong);
+    border-radius: 8px;
+    background-color: var(--color-surface);
+    color: var(--color-ink-2);
+    cursor: pointer;
+    transition-property: background-color, border-color, color;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-ui);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+  }
+  .option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 56px;
+    padding: 8px 12px;
+    text-align: left;
+  }
+  .chip:hover,
+  .option:hover {
+    background-color: var(--color-raised);
+    color: var(--color-ink);
+  }
+  .chip[aria-pressed="true"],
+  .option[aria-pressed="true"] {
+    background-color: var(--color-accent-soft);
+    border-color: var(--color-accent);
+    color: var(--color-ink);
+  }
+  @media (pointer: coarse) {
+    .chip {
+      min-height: 44px;
+    }
+  }
+
+  /* Segmented control: 10 outer, 4 padding, 6 inner */
+  .seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 4px;
+    background-color: var(--color-raised);
+    border-radius: 10px;
+  }
+  .seg > button {
+    flex-shrink: 0;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--color-ink-2);
+    cursor: pointer;
+    transition-property: background-color, color;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-ui);
+  }
+  .seg > button:hover {
+    color: var(--color-ink);
+  }
+  .seg > button[aria-pressed="true"] {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), inset 0 0 0 1px var(--color-line);
+  }
+  @media (pointer: coarse) {
+    .seg > button {
+      height: 36px;
+    }
+  }
+
+  /* Sidebar and list rows */
+  .nav-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--color-ink-2);
+    text-align: left;
+    cursor: pointer;
+    transition-property: background-color, color;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-ui);
+  }
+  .nav-row .lucide {
+    color: var(--color-ink-3);
+  }
+  .nav-row:hover {
+    background-color: var(--color-raised);
+    color: var(--color-ink);
+  }
+  .nav-row[aria-current="page"] {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), inset 0 0 0 1px var(--color-line);
+  }
+  .nav-row[aria-current="page"] .lucide {
+    color: var(--color-accent-ink);
+  }
+
+  /* Status dot: the only place a category gets its own colour */
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background-color: var(--color-ink-3);
+  }
+  .dot[data-tone="ok"] {
+    background-color: var(--color-ok);
+  }
+  .dot[data-tone="warn"] {
+    background-color: var(--color-warn-fill);
+  }
+  .dot[data-tone="bad"] {
+    background-color: var(--color-bad);
+  }
+  .dot[data-tone="stage-ok"] {
+    background-color: var(--color-stage-ok);
+  }
+  .dot[data-tone="stage-warn"] {
+    background-color: var(--color-stage-warn);
+  }
+  .dot[data-tone="stage-bad"] {
+    background-color: var(--color-stage-bad);
+  }
+  .dot[data-tone="stage-idle"] {
+    background-color: var(--color-stage-ink-2);
+  }
+  /* A microphone that is recording is live, so its dot may blink. */
+  .dot[data-live="true"] {
+    background-color: #ffffff;
+    animation: live-blink 1.2s var(--ease-ui) infinite alternate;
   }
 }
 
-.animate-mic-pulse {
-  animation: pulse-ring 1.6s infinite;
+@keyframes live-blink {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+
+/* One entrance: the main content fades and rises once. */
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.enter {
+  animation: enter 360ms var(--ease-ui) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter,
+  .dot[data-live="true"] {
+    animation: none;
+  }
+}
+
+.safe-pb {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

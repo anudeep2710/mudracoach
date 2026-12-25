@@ -1,0 +1,974 @@
+"use client";
+
+// Coach state for the whole app: the 7 Sarvam products, the Prism HUD, the 105B plan, voice cues,
+// voice commands, dictated logs, document scans and saved history.
+//
+// Honesty rules kept here:
+// - A product is marked "live" only when the server's envelope says `mode === "live"`.
+// - Nothing is pre-filled: reps start at 0, and the Prism HUD, coach plan, cue and latencies stay
+//   null until a real call has run.
+// - Preview speech-to-text never yields a transcript, and preview results are never saved as the
+//   user's own words or health data.
+// - The guided demo figure is not the user: demo reps are never saved as a workout.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as api from "@/lib/api";
+import type { IndianLanguage } from "@/lib/languages";
+import { CUE_TEXT_EN, nativeCueFor, type ExerciseName } from "@/lib/pose/rules";
+import type { PoseTelemetry } from "@/lib/pose/telemetry";
+import type {
+  DocumentScan,
+  ProfilePatch,
+  RecordMode,
+  SessionStats,
+  UserProfile,
+  VoiceLog,
+  WorkoutSession,
+} from "@/lib/types";
+
+// ---------------------------------------------------------------------------
+// Public types
+// ---------------------------------------------------------------------------
+
+export const SARVAM_PRODUCTS = [
+  { id: "sarvam105b", label: "Sarvam 105B" },
+  { id: "prism", label: "Sarvam Prism" },
+  { id: "docai", label: "Document AI" },
+  { id: "saaras", label: "Saaras v4" },
+  { id: "bulbul", label: "Bulbul TTS" },
+  { id: "dictate", label: "Sarvam Dictate" },
+  { id: "mayura", label: "Mayura Translate" },
+] as const;
+
+export type ProductId = (typeof SARVAM_PRODUCTS)[number]["id"];
+
+/** idle = not called yet. preview = last call fell back locally. live = last call was a real Sarvam result. */
+export type ProductState = "idle" | "preview" | "live";
+
+export interface ProductStatus {
+  state: ProductState;
+  /** The server's explanation for a preview, when it gave one. */
+  reason: string | null;
+  /** Server-measured latency of the last call. Null until a call has run. */
+  latencyMs: number | null;
+}
+
+export type ProductStatusMap = Record<ProductId, ProductStatus>;
+
+export interface PrismView extends api.PrismData {
+  mode: RecordMode;
+  reason: string | null;
+  latencyMs: number | null;
+  exercise: string;
+  /** The angles that were actually sent (null = not measured / not relevant to this exercise). */
+  kneeAngle: number | null;
+  backAngle: number | null;
+  /** Where the angles came from: the user's camera or the guided demo figure. */
+  poseSource: "live" | "demo";
+}
+
+export interface CoachView extends api.ChatData {
+  mode: RecordMode;
+  reason: string | null;
+  latencyMs: number | null;
+  /** Language the reply was requested in. */
+  languageCode: string;
+}
+
+export interface VoiceCue {
+  text: string;
+  languageCode: string;
+  /** live = Bulbul audio. preview = no Sarvam audio was generated. */
+  mode: RecordMode;
+  latencyMs: number | null;
+  /** What actually made sound: Bulbul audio, the browser's own voice, or nothing. */
+  spokenBy: "bulbul" | "browser" | "none";
+}
+
+export interface VoiceCommandView {
+  /** Empty when nothing was transcribed. Never a sample or invented sentence. */
+  transcript: string;
+  mode: RecordMode;
+  model: string | null;
+}
+
+export interface DocumentView extends api.DocumentData {
+  mode: RecordMode;
+  reason: string | null;
+  docType: string;
+  /** True once the scan is stored in the user's history. */
+  saved: boolean;
+  /** True when the text was copied into the profile's physio note. */
+  syncedToProfile: boolean;
+}
+
+export interface LogEntry {
+  id: string;
+  cleanText: string;
+  languageCode: string;
+  mode: RecordMode;
+  createdAt: string;
+  /** False for a log that only exists in this browser tab (signed out, or the save failed). */
+  saved: boolean;
+}
+
+export interface TranslationView {
+  text: string;
+  targetLanguageCode: string;
+  mode: RecordMode;
+  translated: boolean;
+}
+
+export interface ParentsMessage {
+  text: string;
+  mode: RecordMode;
+}
+
+export interface CoachNotice {
+  kind: "info" | "preview" | "error";
+  text: string;
+}
+
+export interface CoachBusy {
+  evaluating: boolean;
+  voice: boolean;
+  dictating: boolean;
+  scanning: boolean;
+  translating: boolean;
+  parents: boolean;
+  saving: boolean;
+  loadingHistory: boolean;
+}
+
+export interface EvaluateOptions {
+  /** Pose to evaluate. Defaults to the latest pose given to `trackPose`. */
+  pose?: PoseTelemetry;
+  /** Something the athlete said or typed (e.g. a pain report). */
+  userNote?: string;
+  /** Speak the resulting cue. Default true. */
+  autoSpeak?: boolean;
+  /** Also save the workout session (with this Prism event) afterwards. Default false. */
+  save?: boolean;
+}
+
+export type ScanInput =
+  | {
+      file: File;
+      /** e.g. "physio_note", "blood_report", "food_label". Default "physio_note". */
+      docType?: string;
+      /** Copy the parsed text into the profile's active physio note (real, live-parsed uploads only). */
+      syncToProfile?: boolean;
+    }
+  | { sampleType: api.SampleDocType };
+
+export interface UseCoachOptions {
+  user: UserProfile | null;
+  language: IndianLanguage;
+  exercise: ExerciseName;
+  /** Usually `useAuth().updateProfile`. Needed only for `syncToProfile` scans. */
+  updateProfile?: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
+}
+
+export interface UseCoachResult {
+  products: ProductStatusMap;
+  /** How many of the 7 products returned a real Sarvam result on their last call. */
+  liveCount: number;
+  /** Reps counted from the user's own camera for the current exercise. Starts at 0; demo reps do not count. */
+  reps: number;
+  prism: PrismView | null;
+  coach: CoachView | null;
+  voiceCue: VoiceCue | null;
+  voiceCommand: VoiceCommandView | null;
+  document: DocumentView | null;
+  translation: TranslationView | null;
+  parentsMessage: ParentsMessage | null;
+  logs: LogEntry[];
+  sessions: WorkoutSession[];
+  stats: SessionStats | null;
+  scans: DocumentScan[];
+  health: api.DbHealthStatus | null;
+  busy: CoachBusy;
+  notice: CoachNotice | null;
+
+  trackPose: (pose: PoseTelemetry) => void;
+  evaluateForm: (options?: EvaluateOptions) => Promise<void>;
+  sendVoiceCommand: (audio: Blob) => Promise<void>;
+  quickCoachPrompt: (text: string) => Promise<void>;
+  dictateLog: (audio: Blob) => Promise<void>;
+  scanDocument: (input: ScanInput) => Promise<void>;
+  translateReply: (targetLanguageCode?: string) => Promise<void>;
+  parentsCheckIn: () => Promise<void>;
+  replayCue: () => Promise<void>;
+  saveSession: () => Promise<boolean>;
+  loadHistory: () => Promise<void>;
+  clearDocument: () => void;
+  clearNotice: () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+const IDLE: ProductStatus = { state: "idle", reason: null, latencyMs: null };
+
+function initialProducts(): ProductStatusMap {
+  return {
+    sarvam105b: { ...IDLE },
+    prism: { ...IDLE },
+    docai: { ...IDLE },
+    saaras: { ...IDLE },
+    bulbul: { ...IDLE },
+    dictate: { ...IDLE },
+    mayura: { ...IDLE },
+  };
+}
+
+const NOT_BUSY: CoachBusy = {
+  evaluating: false,
+  voice: false,
+  dictating: false,
+  scanning: false,
+  translating: false,
+  parents: false,
+  saving: false,
+  loadingHistory: false,
+};
+
+function toLogEntry(log: VoiceLog): LogEntry {
+  return {
+    id: log.id,
+    cleanText: log.cleanText,
+    languageCode: log.languageCode,
+    mode: log.mode,
+    createdAt: log.createdAt,
+    saved: true,
+  };
+}
+
+/** Angles to send for this pose. Unmeasured or irrelevant values are null, never substituted. */
+function anglesForPrism(pose: PoseTelemetry | null): { kneeAngle: number | null; backAngle: number | null; shoulderSymmetry: number | null } {
+  if (!pose || !pose.tracked) return { kneeAngle: null, backAngle: null, shoulderSymmetry: null };
+  switch (pose.exercise) {
+    case "Squat":
+      // A clean rep is judged at its deepest point, not on the standing frame that follows it.
+      if (pose.status === "good" && pose.lastRepBottomAngle !== null) {
+        return {
+          kneeAngle: pose.lastRepBottomAngle,
+          backAngle: pose.lastRepMinBackAngle ?? pose.backAngle,
+          shoulderSymmetry: pose.shoulderSymmetry,
+        };
+      }
+      return { kneeAngle: pose.kneeAngle, backAngle: pose.backAngle, shoulderSymmetry: pose.shoulderSymmetry };
+    case "Desk Posture":
+      return { kneeAngle: null, backAngle: pose.backAngle, shoulderSymmetry: pose.shoulderSymmetry };
+    case "Surya Namaskar":
+      // The torso is meant to fold and go horizontal here, so "back uprightness" would mislead.
+      return { kneeAngle: pose.kneeAngle, backAngle: null, shoulderSymmetry: null };
+    case "Pushup":
+      // Neither a knee angle nor torso uprightness describes a pushup. The elbow angle is not a knee angle.
+      return { kneeAngle: null, backAngle: null, shoulderSymmetry: null };
+  }
+}
+
+function metric(label: string, value: number | null): string {
+  return label && value !== null ? `${label} ${Math.round(value)} deg` : "";
+}
+
+function describePose(pose: PoseTelemetry | null): string {
+  if (!pose) return "";
+  const who = pose.source === "live" ? "Athlete's camera" : "Guided demo figure (not the athlete)";
+  if (!pose.tracked) return `${who}: body not fully visible, no angles measured.`;
+  const parts = [
+    metric(pose.primaryMetricLabel, pose.primaryMetricValue),
+    metric(pose.secondaryMetricLabel, pose.secondaryMetricValue),
+    pose.exercise === "Desk Posture" ? `good posture held ${pose.holdSeconds}s` : `reps ${pose.reps}`,
+  ].filter(Boolean);
+  return `${who}: ${parts.join(", ")}. On-device form check: ${pose.status}. ${pose.formHint}`;
+}
+
+function base64AudioUrl(audioBase64: string): string {
+  // Bulbul returns WAV audio as base64.
+  return `data:audio/wav;base64,${audioBase64}`;
+}
+
+// ---------------------------------------------------------------------------
+// Hook
+// ---------------------------------------------------------------------------
+
+export function useCoach(options: UseCoachOptions): UseCoachResult {
+  const { user, language, exercise, updateProfile } = options;
+
+  const [products, setProducts] = useState<ProductStatusMap>(initialProducts);
+  const [reps, setReps] = useState(0);
+  const [prism, setPrism] = useState<PrismView | null>(null);
+  const [coach, setCoach] = useState<CoachView | null>(null);
+  const [voiceCue, setVoiceCue] = useState<VoiceCue | null>(null);
+  const [voiceCommand, setVoiceCommand] = useState<VoiceCommandView | null>(null);
+  const [document, setDocument] = useState<DocumentView | null>(null);
+  const [translation, setTranslation] = useState<TranslationView | null>(null);
+  const [parentsMessage, setParentsMessage] = useState<ParentsMessage | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [sessions, setSessions] = useState<WorkoutSession[]>([]);
+  const [stats, setStats] = useState<SessionStats | null>(null);
+  const [scans, setScans] = useState<DocumentScan[]>([]);
+  const [health, setHealth] = useState<api.DbHealthStatus | null>(null);
+  const [busy, setBusyState] = useState<CoachBusy>(NOT_BUSY);
+  const [notice, setNotice] = useState<CoachNotice | null>(null);
+
+  // Latest values for use inside async callbacks.
+  const userRef = useRef(user);
+  const languageRef = useRef(language);
+  const exerciseRef = useRef(exercise);
+  const updateProfileRef = useRef(updateProfile);
+  const documentRef = useRef<DocumentView | null>(null);
+  const coachRef = useRef<CoachView | null>(null);
+  const voiceCueRef = useRef<VoiceCue | null>(null);
+  userRef.current = user;
+  languageRef.current = language;
+  exerciseRef.current = exercise;
+  updateProfileRef.current = updateProfile;
+  documentRef.current = document;
+  coachRef.current = coach;
+  voiceCueRef.current = voiceCue;
+
+  const poseRef = useRef<PoseTelemetry | null>(null);
+  const repsRef = useRef(0);
+  const evaluatingRef = useRef(false);
+  const savingRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const localIdRef = useRef(0);
+  /** The last Prism evaluation, kept so `saveSession` can persist it with the session. */
+  const lastEvalRef = useRef<{ event: api.NewPrismEventInput; exercise: string; swappedExercise: string | null } | null>(null);
+
+  const setBusy = useCallback((patch: Partial<CoachBusy>) => {
+    setBusyState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  /** The only place a product's state changes. `live` requires the envelope to say so. */
+  const markProduct = useCallback((id: ProductId, envelopeMode: RecordMode, reason: string | null, latencyMs: number | null) => {
+    setProducts((prev) => ({
+      ...prev,
+      [id]: { state: envelopeMode === "live" ? "live" : "preview", reason, latencyMs },
+    }));
+  }, []);
+
+  // --- pose ---------------------------------------------------------------
+
+  const trackPose = useCallback((pose: PoseTelemetry) => {
+    poseRef.current = pose;
+    // Only the user's own camera counts as their reps.
+    const nextReps = pose.source === "live" ? pose.reps : 0;
+    if (nextReps !== repsRef.current) {
+      repsRef.current = nextReps;
+      setReps(nextReps);
+    }
+  }, []);
+
+  // --- audio --------------------------------------------------------------
+
+  const stopAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+
+  useEffect(() => stopAudio, [stopAudio]);
+
+  /** Bulbul first; the browser's voice only when the server says no Sarvam audio was made. */
+  const speak = useCallback(
+    async (text: string, languageCode: string): Promise<VoiceCue | null> => {
+      const res = await api.sarvamTts(text, languageCode);
+      if (!res.ok) {
+        setNotice({ kind: "error", text: res.error });
+        return null;
+      }
+      markProduct("bulbul", res.mode, res.reason, res.latencyMs);
+
+      let spokenBy: VoiceCue["spokenBy"] = "none";
+      stopAudio();
+      if (res.mode === "live" && res.data.audioBase64) {
+        try {
+          const audio = new Audio(base64AudioUrl(res.data.audioBase64));
+          audioRef.current = audio;
+          await audio.play();
+          spokenBy = "bulbul";
+        } catch {
+          spokenBy = "none"; // e.g. the browser blocked autoplay; the cue text is still shown
+        }
+      } else if (res.data.browserSpeechFallback && typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          const utterance = new SpeechSynthesisUtterance(res.data.text || text);
+          utterance.lang = languageCode;
+          window.speechSynthesis.speak(utterance);
+          spokenBy = "browser";
+        } catch {
+          spokenBy = "none";
+        }
+      }
+
+      const cue: VoiceCue = { text, languageCode, mode: res.mode, latencyMs: res.latencyMs, spokenBy };
+      setVoiceCue(cue);
+      return cue;
+    },
+    [markProduct, stopAudio]
+  );
+
+  const replayCue = useCallback(async () => {
+    const cue = voiceCueRef.current;
+    if (!cue) {
+      setNotice({ kind: "info", text: "There is no coaching cue yet. Run a form check first." });
+      return;
+    }
+    await speak(cue.text, cue.languageCode);
+  }, [speak]);
+
+  // --- history ------------------------------------------------------------
+
+  const loadHistory = useCallback(async () => {
+    if (!userRef.current) return;
+    const forUser = userRef.current.id;
+    setBusy({ loadingHistory: true });
+    const [sessionsRes, scansRes, logsRes] = await Promise.all([api.listSessions(), api.listScans(), api.listLogs()]);
+    setBusy({ loadingHistory: false });
+    if (userRef.current?.id !== forUser) return; // signed out or switched account meanwhile
+
+    if (sessionsRes.ok) {
+      setSessions(sessionsRes.data.sessions);
+      setStats(sessionsRes.data.stats);
+    }
+    if (scansRes.ok) setScans(scansRes.data.scans);
+    if (logsRes.ok) {
+      const saved = logsRes.data.logs.map(toLogEntry);
+      // Keep logs that only exist in this tab on top of the saved ones.
+      setLogs((prev) => [...prev.filter((entry) => !entry.saved), ...saved]);
+    }
+    const failed = [sessionsRes, scansRes, logsRes].find((r) => !r.ok);
+    if (failed && !failed.ok) setNotice({ kind: "error", text: `Could not load your saved history: ${failed.error}` });
+  }, [setBusy]);
+
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    if (userId) {
+      void loadHistory();
+    } else {
+      // Signed out: saved rows belong to the account, so they leave the screen with it.
+      setSessions([]);
+      setStats(null);
+      setScans([]);
+      setLogs((prev) => prev.filter((entry) => !entry.saved));
+    }
+  }, [userId, loadHistory]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getDbHealth().then((res) => {
+      if (!cancelled && res.ok) setHealth(res.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // A translation belongs to the language it was made for.
+  const languageCode = language.code;
+  useEffect(() => {
+    setTranslation(null);
+  }, [languageCode]);
+
+  // --- save session (+ Prism event) ----------------------------------------
+
+  const saveSession = useCallback(async (): Promise<boolean> => {
+    if (savingRef.current) return false;
+    const currentUser = userRef.current;
+    if (!currentUser) {
+      setNotice({ kind: "info", text: "Sign in or continue as a guest to save your workout." });
+      return false;
+    }
+    const pose = poseRef.current;
+    if (!pose || pose.source !== "live") {
+      setNotice({
+        kind: "info",
+        text: "The guided demo is not your workout, so it is not saved. Turn on the camera to record your own reps.",
+      });
+      return false;
+    }
+
+    const lastEval = lastEvalRef.current && lastEvalRef.current.exercise === pose.exercise ? lastEvalRef.current : null;
+    const usesKnee = pose.exercise === "Squat" || pose.exercise === "Surya Namaskar";
+    const usesBack = pose.exercise === "Squat" || pose.exercise === "Desk Posture";
+
+    savingRef.current = true;
+    setBusy({ saving: true });
+    const res = await api.createSession({
+      exercise: pose.exercise,
+      reps: pose.reps,
+      avgKneeAngle: usesKnee ? pose.lastRepBottomAngle ?? pose.kneeAngle : null,
+      avgBackAngle: usesBack ? pose.lastRepMinBackAngle ?? pose.backAngle : null,
+      formScore: lastEval ? Math.round(lastEval.event.formScore * 100) : null,
+      swappedExercise: lastEval?.swappedExercise ?? null,
+      languageCode: languageRef.current.code,
+      // "live" means a real Sarvam result is attached. Reps counted on-device alone do not make it live.
+      mode: lastEval?.event.mode ?? "preview",
+      prismEvent: lastEval?.event ?? null,
+    });
+    savingRef.current = false;
+    setBusy({ saving: false });
+
+    if (!res.ok) {
+      setNotice({ kind: "error", text: `Could not save the session: ${res.error}` });
+      return false;
+    }
+    lastEvalRef.current = null; // this Prism event is now stored; do not attach it to another session
+    setSessions((prev) => [res.data.session, ...prev]);
+    setNotice({
+      kind: "info",
+      text: res.data.prismEvent ? "Session saved with its Prism form check." : "Session saved.",
+    });
+    const refreshed = await api.listSessions();
+    if (refreshed.ok && userRef.current?.id === currentUser.id) {
+      setSessions(refreshed.data.sessions);
+      setStats(refreshed.data.stats);
+    }
+    return true;
+  }, [setBusy]);
+
+  // --- evaluate form: Prism -> 105B -> Bulbul -------------------------------
+
+  const evaluateForm = useCallback(
+    async (opts: EvaluateOptions = {}): Promise<void> => {
+      if (evaluatingRef.current) return; // one coaching round at a time (protects the shared rate limit)
+      evaluatingRef.current = true;
+      setBusy({ evaluating: true });
+
+      try {
+        const pose = opts.pose ?? poseRef.current;
+        const lang = languageRef.current;
+        const currentExercise = pose?.exercise ?? exerciseRef.current;
+        const userNote = (opts.userNote ?? "").trim();
+        const doc = documentRef.current;
+        const documentContext = doc?.extractedText ? `${doc.title}: ${doc.extractedText}` : "";
+        const angles = anglesForPrism(pose);
+
+        // 1. Sarvam Prism
+        const prismRes = await api.sarvamPrism({ exercise: currentExercise, ...angles, userNote, documentContext });
+        if (!prismRes.ok) {
+          setNotice({ kind: "error", text: `Form check failed: ${prismRes.error}` });
+          return;
+        }
+        markProduct("prism", prismRes.mode, prismRes.reason, prismRes.latencyMs);
+        const prismView: PrismView = {
+          ...prismRes.data,
+          mode: prismRes.mode,
+          reason: prismRes.reason,
+          latencyMs: prismRes.latencyMs,
+          exercise: currentExercise,
+          kneeAngle: angles.kneeAngle,
+          backAngle: angles.backAngle,
+          poseSource: pose?.source ?? "demo",
+        };
+        setPrism(prismView);
+        setTranslation(null);
+
+        // 2. Sarvam 105B
+        const prismLabel = prismRes.mode === "live" ? "Sarvam Prism decision" : "Rule-based estimate (not a model decision)";
+        const poseContext = `${describePose(pose)} ${prismLabel}: action ${prismRes.data.recommendedAction}, injury risk ${Math.round(
+          prismRes.data.injuryRiskProb * 100
+        )}%.`;
+        const message =
+          userNote ||
+          (pose && pose.tracked
+            ? pose.status === "good"
+              ? `My ${currentExercise} form looks clean right now. Reinforce it briefly and suggest one Indian recovery food.`
+              : `My ${currentExercise} form needs correcting: ${pose.formHint} Give one sharp correction and one Indian recovery food.`
+            : `Give me a quick coaching tip and an Indian recovery food for ${currentExercise}.`);
+
+        const chatRes = await api.sarvamChat({
+          message,
+          languageCode: lang.code,
+          exercise: currentExercise,
+          poseContext,
+          documentContext,
+        });
+        let coachView: CoachView | null = null;
+        if (chatRes.ok) {
+          markProduct("sarvam105b", chatRes.mode, chatRes.reason, chatRes.latencyMs);
+          coachView = {
+            ...chatRes.data,
+            mode: chatRes.mode,
+            reason: chatRes.reason,
+            latencyMs: chatRes.latencyMs,
+            languageCode: lang.code,
+          };
+          setCoach(coachView);
+        } else {
+          setNotice({ kind: "error", text: `Coach reply failed: ${chatRes.error}` });
+        }
+
+        // Remember this evaluation so it can be saved with the session. Demo-figure checks are not the user's.
+        if (pose?.source === "live") {
+          const swapped =
+            coachView && coachView.mode === "live" && coachView.swappedExercise && coachView.swappedExercise !== currentExercise
+              ? coachView.swappedExercise
+              : null;
+          lastEvalRef.current = {
+            exercise: currentExercise,
+            swappedExercise: swapped,
+            event: {
+              exercise: currentExercise,
+              kneeAngle: angles.kneeAngle,
+              backAngle: angles.backAngle,
+              injuryRisk: prismRes.data.injuryRiskProb,
+              formScore: prismRes.data.formQualityScore,
+              recommendedAction: prismRes.data.recommendedAction,
+              actionProbabilities: prismRes.data.actionProbabilities,
+              latencyMs: prismRes.latencyMs,
+              mode: prismRes.mode,
+            },
+          };
+        }
+
+        // 3. Bulbul voice cue
+        if (opts.autoSpeak !== false) {
+          let cueText = "";
+          if (coachView && coachView.mode === "live" && coachView.voiceCue) {
+            cueText = coachView.voiceCue; // a real, personalised cue from 105B
+          } else if (!userNote && pose && pose.tracked) {
+            // No live coach: speak the on-device rule's own cue (native phrase when one truly matches).
+            cueText = nativeCueFor(pose.cueKey, lang) ?? CUE_TEXT_EN[pose.cueKey];
+          }
+          if (cueText) await speak(cueText, lang.code);
+        }
+
+        // Explain a preview once, in the server's own words.
+        const previewReason = prismRes.mode === "preview" ? prismRes.reason : chatRes.ok && chatRes.mode === "preview" ? chatRes.reason : null;
+        if (previewReason) setNotice({ kind: "preview", text: previewReason });
+      } finally {
+        evaluatingRef.current = false;
+        setBusy({ evaluating: false });
+      }
+
+      if (opts.save) await saveSession();
+    },
+    [markProduct, saveSession, setBusy, speak]
+  );
+
+  // --- voice command (Saaras) ----------------------------------------------
+
+  const sendVoiceCommand = useCallback(
+    async (audio: Blob): Promise<void> => {
+      setBusy({ voice: true });
+      let transcript = "";
+      try {
+        const res = await api.sarvamStt(audio, languageRef.current.code);
+        if (!res.ok) {
+          setNotice({ kind: "error", text: res.error });
+          return;
+        }
+        markProduct("saaras", res.mode, res.reason, res.latencyMs);
+
+        if (res.mode !== "live") {
+          // Honest preview: nothing was transcribed, so no transcript is shown and no coaching is triggered.
+          setVoiceCommand({ transcript: "", mode: "preview", model: null });
+          setNotice({
+            kind: "preview",
+            text: res.reason ?? "Saaras speech-to-text is not connected, so your audio was not transcribed.",
+          });
+          return;
+        }
+
+        setVoiceCommand({ transcript: res.data.transcript, mode: "live", model: res.data.model });
+        if (!res.data.transcript) {
+          setNotice({ kind: "info", text: res.reason ?? "No clear speech was heard. Please try again." });
+          return;
+        }
+        transcript = res.data.transcript;
+      } finally {
+        setBusy({ voice: false });
+      }
+      await evaluateForm({ userNote: transcript });
+    },
+    [evaluateForm, markProduct, setBusy]
+  );
+
+  /** A typed or tapped prompt. It is text, not speech, so Saaras is not involved and is not marked. */
+  const quickCoachPrompt = useCallback(
+    async (text: string): Promise<void> => {
+      const prompt = text.trim();
+      if (!prompt) return;
+      setVoiceCommand(null);
+      await evaluateForm({ userNote: prompt });
+    },
+    [evaluateForm]
+  );
+
+  // --- dictated log (Dictate) ----------------------------------------------
+
+  const dictateLog = useCallback(
+    async (audio: Blob): Promise<void> => {
+      setBusy({ dictating: true });
+      try {
+        const res = await api.sarvamDictate(audio);
+        if (!res.ok) {
+          setNotice({ kind: "error", text: res.error });
+          return;
+        }
+
+        if (res.mode !== "live") {
+          markProduct("dictate", "preview", res.reason, res.latencyMs);
+          setNotice({
+            kind: "preview",
+            text: res.reason ?? "Sarvam Dictate is not connected, so your audio was not transcribed and nothing was logged.",
+          });
+          return;
+        }
+
+        // Credit the product that really did the work.
+        if (res.data.engine === "saaras") {
+          markProduct("saaras", "live", null, res.latencyMs);
+          markProduct("dictate", "preview", res.reason ?? "Sarvam Dictate was unavailable; Saaras produced this transcript.", null);
+        } else {
+          markProduct("dictate", "live", res.reason, res.latencyMs);
+        }
+
+        const cleanText = res.data.cleanText;
+        if (!cleanText) {
+          setNotice({ kind: "info", text: res.reason ?? "No clear speech was heard, so nothing was logged." });
+          return;
+        }
+
+        const lang = languageRef.current.code;
+        const local: LogEntry = {
+          id: `local-${++localIdRef.current}`,
+          cleanText,
+          languageCode: lang,
+          mode: "live",
+          createdAt: new Date().toISOString(),
+          saved: false,
+        };
+
+        if (!userRef.current) {
+          setLogs((prev) => [local, ...prev]);
+          setNotice({ kind: "info", text: "Log captured for this visit only. Sign in or continue as a guest to keep it." });
+          return;
+        }
+
+        const saved = await api.createLog({ cleanText, logType: "dictate", languageCode: lang, mode: "live" });
+        if (saved.ok) {
+          setLogs((prev) => [toLogEntry(saved.data.log), ...prev]);
+          setNotice({ kind: "info", text: "Log saved." });
+        } else {
+          setLogs((prev) => [local, ...prev]);
+          setNotice({ kind: "error", text: `The log was transcribed but could not be saved: ${saved.error}` });
+        }
+      } finally {
+        setBusy({ dictating: false });
+      }
+    },
+    [markProduct, setBusy]
+  );
+
+  // --- document scan (Document AI) -----------------------------------------
+
+  const scanDocument = useCallback(
+    async (input: ScanInput): Promise<void> => {
+      setBusy({ scanning: true });
+      try {
+        const sample = "sampleType" in input ? input : null;
+        const upload = "sampleType" in input ? null : input;
+        const isSample = sample !== null;
+        const res = sample
+          ? await api.sarvamDocumentSample(sample.sampleType)
+          : upload
+          ? await api.sarvamDocumentUpload(upload.file)
+          : null;
+        if (!res) return;
+        if (!res.ok) {
+          setNotice({ kind: "error", text: res.error });
+          return;
+        }
+        markProduct("docai", res.mode, res.reason, res.latencyMs);
+
+        const docType = sample ? sample.sampleType : upload?.docType ?? "physio_note";
+        let view: DocumentView = {
+          ...res.data,
+          mode: res.mode,
+          reason: res.reason,
+          docType,
+          saved: false,
+          syncedToProfile: false,
+        };
+
+        if (!res.data.extractedText) {
+          // Nothing was read. Keep any earlier document as the active context and say why.
+          setNotice({ kind: res.mode === "preview" ? "preview" : "info", text: res.reason ?? "No text could be read from this document." });
+          return;
+        }
+        setDocument(view);
+
+        const notes: string[] = [];
+        let kind: CoachNotice["kind"] = res.mode === "preview" ? "preview" : "info";
+        if (res.mode === "preview" && res.reason) notes.push(res.reason);
+
+        // Persist to the user's scan history. The row keeps the envelope's mode, so a sample stays "preview".
+        if (userRef.current) {
+          const saved = await api.createScan({
+            title: res.data.title,
+            extractedText: res.data.extractedText,
+            docType,
+            redFlags: res.data.redFlags,
+            guidance: res.data.guidance,
+            languageCode: languageRef.current.code,
+            mode: res.mode,
+          });
+          if (saved.ok) {
+            view = { ...view, saved: true };
+            setScans((prev) => [saved.data.scan, ...prev]);
+            notes.push(isSample ? "Sample saved to your scan history, labelled as a sample." : "Scan saved to your history.");
+          } else {
+            kind = "error";
+            notes.push(`The scan could not be saved: ${saved.error}`);
+          }
+        } else {
+          notes.push("Sign in or continue as a guest to keep this scan.");
+        }
+
+        // Optional sync into the profile's physio note: only a real, live-parsed upload of the user's own file.
+        if (upload?.syncToProfile) {
+          const update = updateProfileRef.current;
+          if (res.mode !== "live" || res.data.source !== "upload") {
+            notes.push("Not synced to your profile: only a document that was really parsed can become your physio note.");
+          } else if (!userRef.current || !update) {
+            notes.push("Not synced to your profile: sign in first.");
+          } else {
+            const synced = await update({ activePhysioNote: res.data.extractedText.slice(0, 2000) });
+            if (synced.ok) {
+              view = { ...view, syncedToProfile: true };
+              notes.push(
+                res.data.extractedText.length > 2000
+                  ? "Synced to your profile's physio note (first 2000 characters)."
+                  : "Synced to your profile's physio note."
+              );
+            } else {
+              kind = "error";
+              notes.push(`Could not sync to your profile: ${synced.error}`);
+            }
+          }
+        }
+
+        setDocument(view);
+        if (notes.length) setNotice({ kind, text: notes.join(" ") });
+      } finally {
+        setBusy({ scanning: false });
+      }
+    },
+    [markProduct, setBusy]
+  );
+
+  const clearDocument = useCallback(() => setDocument(null), []);
+
+  // --- translate (Mayura) ---------------------------------------------------
+
+  const translateReply = useCallback(
+    async (targetLanguageCode?: string): Promise<void> => {
+      const reply = coachRef.current;
+      if (!reply || !reply.reply) {
+        setNotice({ kind: "info", text: "There is no coach reply to translate yet. Run a form check first." });
+        return;
+      }
+      const target = targetLanguageCode ?? languageRef.current.code;
+      // A live reply is in the language it was requested in. The server's preview tip is always English.
+      const source = reply.mode === "live" ? reply.languageCode : "en-IN";
+
+      setBusy({ translating: true });
+      try {
+        const res = await api.sarvamTranslate({ text: reply.reply, sourceLanguageCode: source, targetLanguageCode: target });
+        if (!res.ok) {
+          setNotice({ kind: "error", text: res.error });
+          return;
+        }
+        markProduct("mayura", res.mode, res.reason, res.latencyMs);
+        if (!res.data.translated) {
+          setTranslation(null);
+          setNotice({ kind: "preview", text: res.reason ?? "The text was not translated." });
+          return;
+        }
+        setTranslation({ text: res.data.translatedText, targetLanguageCode: target, mode: res.mode, translated: true });
+        await speak(res.data.translatedText, target);
+      } finally {
+        setBusy({ translating: false });
+      }
+    },
+    [markProduct, setBusy, speak]
+  );
+
+  // --- parents' check-in (105B + Bulbul) ------------------------------------
+
+  const parentsCheckIn = useCallback(async (): Promise<void> => {
+    const lang = languageRef.current;
+    setBusy({ parents: true });
+    try {
+      const res = await api.sarvamChat({
+        persona: "parents",
+        languageCode: lang.code,
+        message: `Greet an older Indian parent warmly in ${lang.name}, encourage a gentle 15-minute walk, remind them to drink water, and ask how their knees feel today.`,
+      });
+      if (!res.ok) {
+        setNotice({ kind: "error", text: res.error });
+        return;
+      }
+      markProduct("sarvam105b", res.mode, res.reason, res.latencyMs);
+      if (!res.data.reply) {
+        setNotice({ kind: "info", text: res.reason ?? "No check-in message was returned." });
+        return;
+      }
+      setParentsMessage({ text: res.data.reply, mode: res.mode });
+      if (res.mode === "live") {
+        await speak(res.data.reply, lang.code);
+      } else {
+        // The preview tip is a fixed English sentence, so it is shown but not read out as if it were a real call.
+        setNotice({ kind: "preview", text: res.reason ?? "This is a preview message, not a real Sarvam reply." });
+      }
+    } finally {
+      setBusy({ parents: false });
+    }
+  }, [markProduct, setBusy, speak]);
+
+  const clearNotice = useCallback(() => setNotice(null), []);
+
+  const liveCount = SARVAM_PRODUCTS.filter((p) => products[p.id].state === "live").length;
+
+  return {
+    products,
+    liveCount,
+    reps,
+    prism,
+    coach,
+    voiceCue,
+    voiceCommand,
+    document,
+    translation,
+    parentsMessage,
+    logs,
+    sessions,
+    stats,
+    scans,
+    health,
+    busy,
+    notice,
+    trackPose,
+    evaluateForm,
+    sendVoiceCommand,
+    quickCoachPrompt,
+    dictateLog,
+    scanDocument,
+    translateReply,
+    parentsCheckIn,
+    replayCue,
+    saveSession,
+    loadHistory,
+    clearDocument,
+    clearNotice,
+  };
+}

@@ -1,0 +1,103 @@
+# MudraCoach v2: Neon database setup
+
+This guide takes you from nothing to a working database. Follow the steps in order.
+It takes about 10 minutes. You need a free Neon account and the Sarvam API key.
+
+The app works without a database (it keeps data in memory), but that data disappears
+whenever the server restarts. Do these steps before sharing the app with anyone.
+
+---
+
+## Step 1: Create the Neon project
+
+1. Go to https://console.neon.tech and sign in.
+2. Click **New Project**.
+3. Name it `mudracoach`. Pick the region closest to your users (for India: **AWS Asia Pacific (Singapore)** or **Mumbai** if offered).
+4. Click **Create Project**.
+
+## Step 2: Copy the connection string
+
+1. On the project dashboard, click **Connect**.
+2. Leave **Connection pooling** switched on.
+3. Copy the string that starts with `postgresql://` and ends with `?sslmode=require` (it may have more options after that; keep them).
+
+This string contains the database password. Treat it like a password: do not paste it
+into chat tools, screenshots, or git.
+
+## Step 3: Create the tables
+
+1. In the Neon console, open **SQL Editor**.
+2. Open the file `db/schema.sql` from this project, copy everything, and paste it into the editor.
+3. Click **Run**.
+
+You should see success with no errors. The script is safe to run again at any time:
+it only creates what is missing and never deletes data.
+
+It creates 6 tables: `users`, `auth_sessions`, `workout_sessions`, `prism_events`,
+`document_scans`, `voice_logs`.
+
+## Step 4: Configure your local machine
+
+1. In the project folder, copy `.env.example` to a new file named `.env.local`.
+2. Fill in both values:
+
+   ```
+   SARVAM_API_KEY=<your key from https://indus.sarvam.ai>
+   DATABASE_URL=<the connection string from Step 2>
+   ```
+
+3. Restart the dev server (`npm run dev`). Environment changes are only read at startup.
+
+`.env.local` is already ignored by git. Check with `git status` that it does not appear.
+
+## Step 5: Configure Vercel
+
+1. Open the project on https://vercel.com, then **Settings > Environment Variables**.
+2. Add `SARVAM_API_KEY` and `DATABASE_URL` with the same values as Step 4.
+3. Tick **Production** and **Preview** for both.
+4. **Redeploy** the project. New variables only apply to new deployments.
+
+## Step 6: Verify
+
+Open this address in a browser (use your Vercel URL in place of localhost once deployed):
+
+```
+http://localhost:3000/api/db/health
+```
+
+A correct setup returns:
+
+```json
+{
+  "storage": "neon",
+  "connected": true,
+  "tablesReady": true,
+  "missingTables": [],
+  "sarvamConfigured": true
+}
+```
+
+| What you see | What it means | Fix |
+| --- | --- | --- |
+| `"storage": "memory"` | `DATABASE_URL` is not set where the server runs | Redo Step 4 (local) or Step 5 (Vercel), then restart or redeploy |
+| `"connected": false` with `"storage": "neon"` | The connection string is wrong, or the Neon project is paused or deleted | Copy the string again from Step 2 |
+| `"tablesReady": false` | Some tables are missing; `missingTables` lists them | Redo Step 3 |
+| `"sarvamConfigured": false` | `SARVAM_API_KEY` is not set | Add the key, then restart or redeploy |
+
+Then test a real round trip:
+
+1. `POST /api/auth/guest` creates a guest and sets the `mudra_session` cookie.
+2. `GET /api/auth/me` returns that user.
+3. In the Neon SQL Editor, run `SELECT id, full_name, is_guest FROM users;` and confirm the guest row is there.
+
+---
+
+## Things to know
+
+- **The Sarvam key is server-only.** The app reads it only from `SARVAM_API_KEY`. There is no way to supply a key from the browser.
+- **Preview mode.** With no key (or when a Sarvam call fails or is rate-limited), AI routes answer with `"mode": "preview"` and a `reason`. Preview answers never contain invented transcripts, document values, or model scores presented as real.
+- **Rate limit.** Each signed-in user (or IP address, when signed out) gets 45 live Sarvam calls per 10 minutes, with a ceiling of 400 per server instance. This is to protect the credit balance.
+- **The rate limiter and the in-memory store are per server instance.** On Vercel, several instances can run at once and each keeps its own counters, so the real ceiling can be higher than 45, and in-memory data (when `DATABASE_URL` is unset) is not shared between instances. For a hard limit, set a spend cap in the Sarvam dashboard as well.
+- **Passwords** are stored only as salted scrypt hashes. **Session tokens** are stored only as SHA-256 hashes. Neither can be read back from the database.
+- **Deleting a user** (`DELETE FROM users WHERE id = '...'`) also removes that user's sessions, workouts, scans, logs and prism events.
+- **Expired logins** are cleaned up the next time that user signs in. To clear all of them by hand: `DELETE FROM auth_sessions WHERE expires_at < NOW();`

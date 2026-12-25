@@ -29,6 +29,9 @@ yarn-error.log*
 # Vercel
 .vercel
 
+# Pre-redesign backup of the UI files
+/unslop/
+
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts

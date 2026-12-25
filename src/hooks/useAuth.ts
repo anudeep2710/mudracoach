@@ -1,0 +1,105 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as api from "@/lib/api";
+import type { ProfilePatch, UserProfile } from "@/lib/types";
+
+export type AuthActionResult = { ok: true; user: UserProfile } | { ok: false; error: string };
+
+export interface UseAuthResult {
+  /** The signed-in user (guest or real account), or null when signed out. */
+  user: UserProfile | null;
+  /** True until the first /api/auth/me check has finished. */
+  loading: boolean;
+  /** True while a sign-up / sign-in / guest / sign-out / profile request is in flight. */
+  busy: boolean;
+  /** The last auth or profile error, in plain words. Cleared when the next action starts. */
+  error: string | null;
+  signUp: (input: api.SignUpInput) => Promise<AuthActionResult>;
+  signIn: (input: api.SignInInput) => Promise<AuthActionResult>;
+  continueAsGuest: () => Promise<AuthActionResult>;
+  signOut: () => Promise<void>;
+  updateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
+  /** Re-reads the session from the server. */
+  refresh: () => Promise<void>;
+  clearError: () => void;
+}
+
+export function useAuth(): UseAuthResult {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  // Each request gets a number; only the newest one may write state (avoids a slow /me overwriting a sign-in).
+  const requestRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const id = ++requestRef.current;
+    const res = await api.getMe();
+    if (!mountedRef.current || id !== requestRef.current) return;
+    if (res.ok) {
+      setUser(res.data.user);
+    } else {
+      // Signed-out is `{ user: null }` with HTTP 200, so a failure here is a real server/network problem.
+      setError(res.error);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const run = useCallback(
+    async (call: () => Promise<api.ApiResult<{ user: UserProfile }>>): Promise<AuthActionResult> => {
+      const id = ++requestRef.current;
+      setBusy(true);
+      setError(null);
+      const res = await call();
+      if (!mountedRef.current) return res.ok ? { ok: true, user: res.data.user } : { ok: false, error: res.error };
+      setBusy(false);
+      setLoading(false);
+      if (!res.ok) {
+        setError(res.error);
+        return { ok: false, error: res.error };
+      }
+      if (id === requestRef.current) setUser(res.data.user);
+      return { ok: true, user: res.data.user };
+    },
+    []
+  );
+
+  const signUp = useCallback((input: api.SignUpInput) => run(() => api.signUp(input)), [run]);
+  const signIn = useCallback((input: api.SignInInput) => run(() => api.signIn(input)), [run]);
+  const continueAsGuest = useCallback(() => run(() => api.continueAsGuest()), [run]);
+  const updateProfile = useCallback((patch: ProfilePatch) => run(() => api.updateProfile(patch)), [run]);
+
+  const signOut = useCallback(async () => {
+    ++requestRef.current;
+    setBusy(true);
+    setError(null);
+    const res = await api.signOut();
+    if (!mountedRef.current) return;
+    setBusy(false);
+    setLoading(false);
+    if (res.ok) {
+      setUser(null);
+    } else {
+      // The cookie may still be set, so the user is not shown as signed out when they might not be.
+      setError(`Could not sign out: ${res.error}`);
+    }
+  }, []);
+
+  const clearError = useCallback(() => setError(null), []);
+
+  return { user, loading, busy, error, signUp, signIn, continueAsGuest, signOut, updateProfile, refresh, clearError };
+}
