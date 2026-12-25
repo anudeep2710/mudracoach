@@ -19,7 +19,8 @@
 
   --color-ink: #1c1a18;
   --color-ink-2: #57534e;
-  --color-ink-3: #76716b;
+  --color-ink-3: #6b665f;
+  --color-control-border: #858079;
 
   --color-accent: #c84b31;
   --color-accent-ink: #a83a22;
@@ -63,6 +64,11 @@ body {
 :focus-visible {
   outline: 2px solid var(--color-ink);
   outline-offset: 2px;
+}
+
+.bg-stage :focus-visible,
+.bg-stage-raised :focus-visible {
+  outline-color: var(--color-stage-ink);
 }
 
 ::selection {
@@ -190,11 +196,11 @@ body {
     background-color: #33302c;
   }
   .btn-primary[data-live="true"] {
-    background-color: var(--color-accent);
+    background-color: var(--color-accent-ink);
   }
   .btn-secondary {
     background-color: var(--color-surface);
-    border-color: var(--color-line-strong);
+    border-color: var(--color-control-border);
     color: var(--color-ink);
   }
   .btn-secondary:hover:not(:disabled) {
@@ -216,17 +222,13 @@ body {
     background-color: #33302c;
   }
   @media (pointer: coarse) {
-    .btn {
+    .btn, .nav-row {
+      height: auto;
       min-height: 44px;
+      white-space: normal;
     }
-    .btn-sm {
-      min-height: 40px;
-    }
-    .btn-square {
+    .btn-square, .seg > button {
       min-width: 44px;
-    }
-    .btn-sm.btn-square {
-      min-width: 40px;
     }
   }
 
@@ -236,7 +238,7 @@ body {
     height: 40px;
     padding: 0 12px;
     background-color: var(--color-surface);
-    border: 1px solid var(--color-line-strong);
+    border: 1px solid var(--color-control-border);
     border-radius: 8px;
     font-size: 14px;
     line-height: 20px;
@@ -253,11 +255,12 @@ body {
     color: var(--color-ink-3);
   }
   .field:hover {
-    border-color: rgb(28 26 24 / 0.32);
+    border-color: var(--color-ink-2);
   }
   .field:focus {
     border-color: var(--color-ink);
-    outline: none;
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
   }
   @media (pointer: coarse) {
     .field {
@@ -269,7 +272,7 @@ body {
   /* Selectable chip and option. Selection is the accent's job. */
   .chip,
   .option {
-    border: 1px solid var(--color-line-strong);
+    border: 1px solid var(--color-control-border);
     border-radius: 8px;
     background-color: var(--color-surface);
     color: var(--color-ink-2);
@@ -346,8 +349,12 @@ body {
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), inset 0 0 0 1px var(--color-line);
   }
   @media (pointer: coarse) {
+    .seg {
+      flex-wrap: wrap;
+    }
     .seg > button {
-      height: 36px;
+      height: auto;
+      min-height: 44px;
     }
   }
 

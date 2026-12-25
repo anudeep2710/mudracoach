@@ -1,7 +1,6 @@
 import { NextRequest } from "next/server";
-import { getOptionalUser } from "@/lib/auth";
+import { handle, readJsonBody, requireUser } from "@/lib/http";
 import {
-  badRequest,
   liveGate,
   sarvamFetch,
   sarvamHeaders,
@@ -99,23 +98,26 @@ function readInjuryRisk(node: unknown): number | null {
   const direct = num(node);
   if (direct !== null) return direct;
   if (!isRecord(node)) return null;
+  if (num(node.noul) !== null) return num(node.noul);
   const probs = node.probabilities;
   if (isRecord(probs) && num(probs.true) !== null) return num(probs.true);
   return num(node.probability) ?? num(node.score) ?? null;
 }
 
 function readFormQuality(node: unknown): number | null {
-  const scale = (n: number) => (n > 1 ? n / 5 : n);
   const direct = num(node);
-  if (direct !== null) return scale(direct);
+  if (direct !== null) return direct > 1 ? direct / 4 : direct;
   if (!isRecord(node)) return null;
+  const legendMax = isRecord(node.legend) ? Math.max(1, Object.keys(node.legend).length - 1) : 4;
   const score = num(node.score) ?? num(node.expected_value) ?? num(node.value);
-  if (score !== null) return scale(score);
+  if (score !== null) {
+    return isRecord(node.legend) || score > 1 ? score / legendMax : score;
+  }
   const list: unknown = node.probabilities;
   if (Array.isArray(list)) {
     const probs = (list as unknown[]).filter((p): p is number => typeof p === "number" && Number.isFinite(p));
     if (probs.length > 0 && probs.length === list.length) {
-      return probs.reduce((acc, p, idx) => acc + p * ((idx + 1) / probs.length), 0);
+      return probs.reduce((acc, p, idx) => acc + p * (idx / Math.max(1, probs.length - 1)), 0);
     }
   }
   return null;
@@ -142,58 +144,51 @@ function readAction(node: unknown): { action: string; probabilities: Record<stri
 // Product 2: Sarvam Prism (System-1 Decisions API), with the signed-in user's profile in the decision state.
 // Endpoint: POST https://api.sarvam.ai/v2/systemone
 export async function POST(req: NextRequest) {
-  const startedAt = Date.now();
+  return handle(async () => {
+    const startedAt = Date.now();
+    const user = await requireUser(req);
+    const body = await readJsonBody(req, 16 * 1024);
 
-  let body: Record<string, unknown>;
-  try {
-    const parsed: unknown = await req.json();
-    if (!isRecord(parsed)) return badRequest("Body must be a JSON object.");
-    body = parsed;
-  } catch {
-    return badRequest("Body must be valid JSON.");
-  }
+    const exercise = clip(body.exercise, 80) || "Squat";
+    const kneeAngle = angle(body.kneeAngle);
+    const backAngle = angle(body.backAngle);
+    const elbowAngle = angle(body.elbowAngle);
+    const shoulderSymmetry = angle(body.shoulderSymmetry);
+    const userNote = clip(body.userNote, 600);
+    const documentContext = clip(body.documentContext, 2000);
 
-  const user = await getOptionalUser(req);
-  const exercise = clip(body.exercise, 80) || "Squat";
-  const kneeAngle = angle(body.kneeAngle);
-  const backAngle = angle(body.backAngle);
-  const shoulderSymmetry = angle(body.shoulderSymmetry);
-  const userNote = clip(body.userNote, 600);
-  const documentContext = clip(body.documentContext, 2000);
+    const preview = (reason: string) =>
+      sarvamResponse<PrismData>({
+        mode: "preview",
+        reason: `${reason} These numbers are a simple rule-based estimate, not a Sarvam Prism decision.`,
+        data: localRules(user, exercise, kneeAngle, backAngle, userNote),
+        latencyMs: Date.now() - startedAt,
+      });
 
-  const preview = (reason: string) =>
-    sarvamResponse<PrismData>({
-      mode: "preview",
-      reason: `${reason} These numbers are a simple rule-based estimate, not a Sarvam Prism decision.`,
-      data: localRules(user, exercise, kneeAngle, backAngle, userNote),
-      latencyMs: Date.now() - startedAt,
-    });
+    const gate = liveGate(req, user.id);
+    if (!gate.live) return preview(gate.reason);
 
-  const gate = liveGate(req);
-  if (!gate.live) return preview(gate.reason);
-
-  const stateObj = {
-    exercise,
-    biomechanics: {
-      knee_angle_deg: kneeAngle ?? "not measured",
-      torso_back_angle_deg: backAngle ?? "not measured",
-      shoulder_symmetry_pct: shoulderSymmetry ?? "not measured",
-    },
-    athlete_voice_input: userNote || "Nothing said by the athlete.",
-    medical_or_food_context: documentContext || "No document uploaded.",
-    athlete_profile: user
-      ? {
-          name: user.fullName,
-          injury_flags: user.injuryFlags.length ? user.injuryFlags : "none reported",
-          active_physio_note: user.activePhysioNote ? user.activePhysioNote.slice(0, 1200) : "none",
-          coaching_tone: user.coachingTone,
-          workout_setting: user.workoutSetting,
-          fitness_goal: user.fitnessGoal,
-          diet_preference: user.dietPreference,
-          experience_level: user.experienceLevel,
-        }
-      : "Not signed in: no injury history or physio note is known.",
-  };
+    const stateObj = {
+      exercise,
+      biomechanics: {
+        knee_angle_deg: kneeAngle ?? "not measured",
+        torso_back_angle_deg: backAngle ?? "not measured",
+        ...(elbowAngle !== null ? { elbow_angle_deg: elbowAngle } : {}),
+        shoulder_symmetry_pct: shoulderSymmetry ?? "not measured",
+      },
+      athlete_voice_input: userNote || "Nothing said by the athlete.",
+      medical_or_food_context: documentContext || "No document uploaded.",
+      athlete_profile: {
+        name: user.fullName,
+        injury_flags: user.injuryFlags.length ? user.injuryFlags : "none reported",
+        active_physio_note: user.activePhysioNote ? user.activePhysioNote.slice(0, 1200) : "none",
+        coaching_tone: user.coachingTone,
+        workout_setting: user.workoutSetting,
+        fitness_goal: user.fitnessGoal,
+        diet_preference: user.dietPreference,
+        experience_level: user.experienceLevel,
+      },
+    };
 
   // Decisions API schema: only type, instructions, criteria are allowed per question.
   const payload = {
@@ -269,7 +264,8 @@ export async function POST(req: NextRequest) {
       },
       latencyMs: Date.now() - startedAt,
     });
-  } catch (err) {
-    return preview(thrownFailureReason("Sarvam Prism", err));
-  }
+    } catch (err) {
+      return preview(thrownFailureReason("Sarvam Prism", err));
+    }
+  });
 }

@@ -17,9 +17,9 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MudraCoach — Eyes-Free AI Gym Spotter in 10 Indian Languages",
+  title: "MudraCoach | Gym form coaching",
   description:
-    "In a Rs.800 local gym, nobody tells you your back is rounding until your disc slips. Prop your phone against your water bottle for instant biomechanical form spotting in 10 Indian languages.",
+    "Get spoken form cues, count reps and keep a training log.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,

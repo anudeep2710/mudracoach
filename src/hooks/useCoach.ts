@@ -881,6 +881,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       // A live reply is in the language it was requested in. The server's preview tip is always English.
       const source = reply.mode === "live" ? reply.languageCode : "en-IN";
 
+      if (source === target) {
+        setTranslation(null);
+        await speak(reply.reply, target);
+        return;
+      }
+
       setBusy({ translating: true });
       try {
         const res = await api.sarvamTranslate({ text: reply.reply, sourceLanguageCode: source, targetLanguageCode: target });

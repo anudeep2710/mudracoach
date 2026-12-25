@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Check, LogOut } from "lucide-react";
-import { INJURY_OPTIONS } from "@/components/AuthGate";
+import { DIET_OPTIONS, INJURY_OPTIONS, SETTING_OPTIONS, TONE_OPTIONS } from "@/components/AuthGate";
 import type { AuthActionResult } from "@/hooks/useAuth";
 import { initialsOf, langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
@@ -36,6 +36,7 @@ export default function ProfileWorkspace({
   const [injuryFlags, setInjuryFlags] = useState<string[]>(user.injuryFlags);
   const [activePhysioNote, setActivePhysioNote] = useState(user.activePhysioNote);
   const [savedToast, setSavedToast] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   // Guest-to-account upgrade state
   const [upgradeEmail, setUpgradeEmail] = useState("");
@@ -78,8 +79,8 @@ export default function ProfileWorkspace({
   const handleUpgrade = async (e: React.FormEvent) => {
     e.preventDefault();
     setUpgradeMsg(null);
-    if (!upgradeEmail.trim() || upgradePassword.length < 6) {
-      setUpgradeMsg("Enter a valid email and a password of at least 6 characters");
+    if (!upgradeEmail.trim() || upgradePassword.trim().length < 8) {
+      setUpgradeMsg("Enter a valid email and a password of at least 8 characters");
       return;
     }
     const res = await onUpgradeGuest({
@@ -111,11 +112,34 @@ export default function ProfileWorkspace({
           </div>
         </div>
 
-        <button type="button" onClick={() => void onSignOut()} disabled={busy} className="btn btn-secondary">
+        <button
+          type="button"
+          onClick={() => user.isGuest ? setConfirmSignOut(true) : void onSignOut()}
+          disabled={busy}
+          aria-expanded={user.isGuest ? confirmSignOut : undefined}
+          aria-controls={user.isGuest && confirmSignOut ? "guest-sign-out" : undefined}
+          className="btn btn-secondary"
+        >
           <LogOut className="text-ink-3" />
           Sign out
         </button>
       </div>
+
+      {user.isGuest && confirmSignOut && (
+        <section id="guest-sign-out" aria-label="Confirm sign out" className="card space-y-3 p-5">
+          <p role="status" className="text-sm text-ink">
+            Create an account to keep access to this training log after you sign out
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setConfirmSignOut(false)} className="btn btn-primary">
+              Keep training
+            </button>
+            <button type="button" onClick={() => void onSignOut()} disabled={busy} className="btn btn-secondary">
+              Sign out
+            </button>
+          </div>
+        </section>
+      )}
 
       {user.isGuest && (
         <form onSubmit={handleUpgrade} className="card space-y-3 p-5">
@@ -137,7 +161,9 @@ export default function ProfileWorkspace({
               aria-label="Password"
               value={upgradePassword}
               onChange={(e) => setUpgradePassword(e.target.value)}
-              placeholder="Password, 6 or more characters"
+              autoComplete="new-password"
+              maxLength={200}
+              placeholder="Use at least 8 characters"
               className="field"
             />
             <button type="submit" disabled={busy} className="btn btn-primary h-10">
@@ -155,10 +181,9 @@ export default function ProfileWorkspace({
       <form onSubmit={handleSave} className="space-y-6">
         <section className="card space-y-4 p-5">
           <div>
-            <h2 className="section-title">Joint protection</h2>
+            <h2 className="section-title">Areas to keep in mind</h2>
             <p className="text-[13px] text-ink-2">
-              Any joint you select tightens the safe angle limits in the live pose check and guides Sarvam Prism and
-              105B exercise swaps.
+              Select any areas you want Spotter to consider when giving cues.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -181,14 +206,13 @@ export default function ProfileWorkspace({
 
           <div className="space-y-1">
             <label className="label" htmlFor="prof-physio">
-              Active physio or doctor constraint
+              Notes from your physio or doctor (optional)
             </label>
             <textarea
               id="prof-physio"
               rows={2}
               value={activePhysioNote}
               onChange={(e) => setActivePhysioNote(e.target.value)}
-              placeholder="Avoid deep knee flexion past 90 degrees; mild L4-L5 lower back strain"
               className="field"
             />
           </div>
@@ -228,7 +252,7 @@ export default function ProfileWorkspace({
 
           <div className="space-y-1">
             <label className="label" htmlFor="prof-tone">
-              Spotter tone
+              Coaching style
             </label>
             <select
               id="prof-tone"
@@ -236,16 +260,13 @@ export default function ProfileWorkspace({
               onChange={(e) => setCoachingTone(e.target.value)}
               className="field"
             >
-              <option value="supportive">Supportive trainer</option>
-              <option value="tough_love">Strict akhada spotter</option>
-              <option value="calm">Calm physio rehab</option>
-              <option value="energetic">High-energy coach</option>
+              {TONE_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </div>
 
           <div className="space-y-1">
             <label className="label" htmlFor="prof-setting">
-              Training setting
+              Where you train
             </label>
             <select
               id="prof-setting"
@@ -253,10 +274,7 @@ export default function ProfileWorkspace({
               onChange={(e) => setWorkoutSetting(e.target.value)}
               className="field"
             >
-              <option value="local_gym">Local gym</option>
-              <option value="home_no_equipment">Home, bodyweight</option>
-              <option value="home_basic_equipment">Home, dumbbells or bands</option>
-              <option value="outdoor_park">Outdoor or park</option>
+              {SETTING_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </div>
 
@@ -280,7 +298,7 @@ export default function ProfileWorkspace({
 
           <div className="space-y-1">
             <label className="label" htmlFor="prof-diet">
-              Diet
+              Food preferences
             </label>
             <select
               id="prof-diet"
@@ -288,11 +306,7 @@ export default function ProfileWorkspace({
               onChange={(e) => setDietPreference(e.target.value)}
               className="field"
             >
-              <option value="veg">Vegetarian ghar-ka-khana</option>
-              <option value="eggetarian">Eggetarian</option>
-              <option value="non_veg">Non-veg Indian</option>
-              <option value="vegan">Vegan</option>
-              <option value="jain">Jain</option>
+              {DIET_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </div>
 

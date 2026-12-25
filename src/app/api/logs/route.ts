@@ -3,6 +3,8 @@ import {
   asLanguage,
   asMode,
   asString,
+  assertSameOrigin,
+  assertWriteAllowed,
   handle,
   HttpError,
   parseLimit,
@@ -36,7 +38,9 @@ export async function GET(req: NextRequest) {
 // Caps: 32 KB body, 5,000 chars per text field.
 export async function POST(req: NextRequest) {
   return handle(async () => {
+    assertSameOrigin(req);
     const user = await requireUser(req);
+    assertWriteAllowed(user.id);
     const body = await readJsonBody(req, MAX_BODY_BYTES);
 
     const cleanText = asString(body.cleanText, MAX_TEXT_CHARS);

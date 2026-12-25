@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Mic, Square, Trash2 } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
@@ -14,8 +14,24 @@ interface LogWorkspaceProps {
 
 export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
   const [recording, setRecording] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const toggleDictate = async () => {
     if (recording) {
@@ -24,8 +40,10 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
       return;
     }
 
+    setMicError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
 
@@ -34,15 +52,17 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        void coach.dictateLog(blob);
+        streamRef.current = null;
+        const mime = recorder.mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: mime });
+        if (blob.size > 0) void coach.dictateLog(blob);
       };
 
       recorderRef.current = recorder;
       recorder.start();
       setRecording(true);
     } catch {
-      // Microphone permission declined
+      setMicError("Mic access is off. Allow microphone access in your browser to record a voice note.");
     }
   };
 
@@ -85,25 +105,33 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
         ))}
       </dl>
 
-      <section className="card flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
-        <div>
-          <h2 className="section-title">Dictate a workout or pain note</h2>
-          <p className="text-[13px] text-ink-2">
-            Ramble freely. Sarvam Dictate removes the fillers and saves a clean entry to your private history.
-          </p>
-        </div>
+      <section className="card space-y-3 p-5">
+        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="section-title">Record a note</h2>
+            <p className="text-[13px] text-ink-2">
+              Talk through your sets, soreness or post-workout meals. Sarvam Dictate cleans up fillers and saves to your
+              private history.
+            </p>
+          </div>
 
-        <button
-          type="button"
-          onClick={toggleDictate}
-          disabled={coach.busy.dictating}
-          data-live={recording}
-          className="btn btn-primary btn-lg w-full shrink-0 sm:w-auto"
-        >
-          {recording ? <Square /> : <Mic />}
-          <span>{recording ? "Stop and clean note" : coach.busy.dictating ? "Cleaning speech" : "Dictate"}</span>
-          {recording && <span className="dot" data-live="true" />}
-        </button>
+          <button
+            type="button"
+            onClick={toggleDictate}
+            disabled={coach.busy.dictating}
+            data-live={recording}
+            className="btn btn-primary btn-lg w-full shrink-0 sm:w-auto"
+          >
+            {recording ? <Square /> : <Mic />}
+            <span>{recording ? "Stop and save note" : coach.busy.dictating ? "Cleaning speech" : "Record a note"}</span>
+            {recording && <span className="dot" data-live="true" />}
+          </button>
+        </div>
+        {micError && (
+          <p role="alert" className="text-[13px] text-ink-2">
+            {micError}
+          </p>
+        )}
       </section>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">

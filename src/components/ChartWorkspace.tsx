@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { AlertCircle, Camera, Check, FileText, Trash2, Upload } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
@@ -10,6 +10,7 @@ import type { ProfilePatch, UserProfile } from "@/lib/types";
 interface ChartWorkspaceProps {
   language: IndianLanguage;
   coach: UseCoachResult;
+  activePhysioNote: string;
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
 }
 
@@ -34,13 +35,21 @@ const SAMPLE_CARDS: { type: api.SampleDocType; title: string; subtitle: string; 
   },
 ];
 
-export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }: ChartWorkspaceProps) {
+export default function ChartWorkspace({ language, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const [docType, setDocType] = useState("physio_note");
+  const [confirmation, setConfirmation] = useState<{ doc: UseCoachResult["document"]; originalNote: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const handleFilePicked = (file: File | undefined) => {
+  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    void coach.scanDocument({ file, docType: "physio_note", syncToProfile: true });
+    setConfirmation(null);
+    setSaveError(null);
+    void coach.scanDocument({ file, docType, syncToProfile: false });
   };
 
   const handleDeleteScan = async (id: string) => {
@@ -51,6 +60,25 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
   };
 
   const doc = coach.document;
+  const note = doc?.mode === "live" && doc.source === "upload" && doc.docType === "physio_note"
+    ? doc.extractedText.slice(0, 2000)
+    : "";
+  const noteIsActive = Boolean(note && activePhysioNote === note);
+  const confirming = Boolean(confirmation && confirmation.doc === doc && confirmation.originalNote === activePhysioNote);
+
+  const applyNote = async () => {
+    if (!note || !confirming || saving || coach.busy.scanning) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const result = await onSyncNoteToProfile({ activePhysioNote: note });
+      if (result.ok) setConfirmation(null);
+      else setSaveError(result.error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const docState = !doc
     ? null
     : doc.source === "sample"
@@ -62,10 +90,9 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="page-title">Physio notes, gym charts and lab reports</h1>
+        <h1 className="page-title">Scan a training document</h1>
         <p className="page-sub">
-          Snap or upload a doctor&apos;s note, workout chart or lab PDF so your live spotter knows which joints to
-          protect
+          Upload a PDF or photo to read the text. You can review a physio note before saving it to your profile.
         </p>
       </div>
 
@@ -73,26 +100,40 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
         {/* Capture and samples */}
         <div className="space-y-6 lg:col-span-5">
           <section className="card space-y-3 p-5">
+            <div className="space-y-1">
+              <label htmlFor="scan-doc-type" className="label">Document type</label>
+              <select
+                id="scan-doc-type"
+                className="field"
+                value={docType}
+                onChange={(e) => setDocType(e.target.value)}
+                disabled={coach.busy.scanning || saving}
+              >
+                <option value="physio_note">Physio note</option>
+                <option value="blood_report">Blood report</option>
+                <option value="food_label">Food label</option>
+              </select>
+            </div>
             <input
               ref={cameraInputRef}
               type="file"
               accept="image/*"
               capture="environment"
               className="hidden"
-              onChange={(e) => handleFilePicked(e.target.files?.[0])}
+              onChange={handleFilePicked}
             />
             <input
               ref={fileInputRef}
               type="file"
               accept=".pdf,image/*"
               className="hidden"
-              onChange={(e) => handleFilePicked(e.target.files?.[0])}
+              onChange={handleFilePicked}
             />
 
             <button
               type="button"
               onClick={() => cameraInputRef.current?.click()}
-              disabled={coach.busy.scanning}
+              disabled={coach.busy.scanning || saving}
               className="btn btn-primary btn-lg w-full"
             >
               <Camera />
@@ -102,7 +143,7 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={coach.busy.scanning}
+              disabled={coach.busy.scanning || saving}
               className="w-full cursor-pointer rounded-lg border border-dashed border-line-strong p-5 text-center transition-colors duration-150 ease-ui hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Upload className="mx-auto text-ink-3" />
@@ -120,8 +161,12 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
                 <button
                   key={card.type}
                   type="button"
-                  onClick={() => void coach.scanDocument({ sampleType: card.type })}
-                  disabled={coach.busy.scanning}
+                  onClick={() => {
+                    setConfirmation(null);
+                    setSaveError(null);
+                    void coach.scanDocument({ sampleType: card.type });
+                  }}
+                  disabled={coach.busy.scanning || saving}
                   className="flex w-full cursor-pointer items-start justify-between gap-4 px-4 py-3 text-left transition-colors duration-150 ease-ui hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span>
@@ -148,16 +193,39 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
                   <h2 className="mt-1 text-xl font-medium text-ink">{doc.title}</h2>
                 </div>
 
-                {doc.extractedText && (
+                {noteIsActive && <p role="status" className="text-[13px] text-ok">Active in Spotter</p>}
+                {note && !noteIsActive && !confirming && (
                   <button
                     type="button"
-                    onClick={() => void onSyncNoteToProfile({ activePhysioNote: doc.extractedText.slice(0, 600) })}
+                    onClick={() => {
+                      setSaveError(null);
+                      setConfirmation({ doc, originalNote: activePhysioNote });
+                    }}
+                    disabled={coach.busy.scanning || saving}
                     className="btn btn-secondary"
                   >
-                    Sync to my profile
+                    Use in Spotter
                   </button>
                 )}
               </div>
+
+              {note && confirming && !noteIsActive && (
+                <section aria-labelledby="spotter-note-confirmation" className="well space-y-3 p-4">
+                  <h3 id="spotter-note-confirmation" className="label">
+                    {activePhysioNote ? "Replace your active physio note?" : "Save as your active physio note?"}
+                  </h3>
+                  <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm text-ink-2">{note}</p>
+                  {saveError && <p role="alert" className="text-sm text-bad">Could not save the note. {saveError}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setConfirmation(null)} disabled={saving} className="btn btn-secondary">
+                      Cancel
+                    </button>
+                    <button type="button" onClick={() => void applyNote()} disabled={saving} className="btn btn-primary">
+                      {saving ? "Saving..." : activePhysioNote ? "Replace note" : "Save note"}
+                    </button>
+                  </div>
+                </section>
+              )}
 
               {!doc.extractedText && doc.reason ? (
                 <p className="well px-4 py-3 text-[13px] text-ink-2">{doc.reason}</p>
@@ -207,7 +275,7 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
               <FileText className="mx-auto text-ink-3" />
               <h2 className="section-title mt-3">No document open</h2>
               <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-2">
-                Snap a photo of your physio prescription or pick a sample to extract safe movement constraints
+                Take a photo, upload a file or try a sample
               </p>
             </section>
           )}
@@ -218,13 +286,14 @@ export default function ChartWorkspace({ language, coach, onSyncNoteToProfile }:
               <span className="meta">{coach.scans.length}</span>
             </div>
             {coach.scans.length === 0 ? (
-              <p className="mt-2 text-[13px] text-ink-3">Live-parsed uploads are saved here, private to your account</p>
+              <p className="mt-2 text-[13px] text-ink-3">No saved scans yet</p>
             ) : (
               <div className="mt-2 divide-y divide-line">
                 {coach.scans.map((scan) => (
                   <div key={scan.id} className="flex items-start justify-between gap-3 py-3">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium text-ink">{scan.title}</div>
+                      <p className="meta mt-0.5">{scan.mode === "live" ? "Your upload" : "Sample"}</p>
                       <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-2">{scan.extractedText}</p>
                     </div>
                     <button

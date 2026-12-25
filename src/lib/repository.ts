@@ -45,6 +45,8 @@ export interface Repository {
   createAuthSession(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   getUserByTokenHash(tokenHash: string): Promise<UserRecord | null>;
   deleteAuthSession(tokenHash: string): Promise<void>;
+  /** Deletes every auth session of this user (all devices and tabs). */
+  revokeAllUserSessions(userId: string): Promise<void>;
 
   createWorkoutSession(userId: string, input: NewWorkoutSession): Promise<WorkoutSession>;
   listWorkoutSessions(userId: string, limit?: number): Promise<WorkoutSession[]>;
@@ -319,6 +321,10 @@ const neonRepository: Repository = {
 
   async deleteAuthSession(tokenHash) {
     await query(`DELETE FROM auth_sessions WHERE token_hash = $1`, [tokenHash]);
+  },
+
+  async revokeAllUserSessions(userId) {
+    await query(`DELETE FROM auth_sessions WHERE user_id = $1`, [userId]);
   },
 
   async createWorkoutSession(userId, input) {
@@ -656,6 +662,13 @@ const memoryRepository: Repository = {
 
   async deleteAuthSession(tokenHash) {
     mem().authSessions.delete(tokenHash);
+  },
+
+  async revokeAllUserSessions(userId) {
+    const sessions = mem().authSessions;
+    for (const [hash, session] of sessions) {
+      if (session.userId === userId) sessions.delete(hash);
+    }
   },
 
   async createWorkoutSession(userId, input) {

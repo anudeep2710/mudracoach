@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Activity, BookOpen, Check, FileText, Gauge, Languages, UserRound, X } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import { initialsOf, langTag } from "@/lib/format";
@@ -24,10 +24,53 @@ interface AppShellProps {
 
 const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "spotter", label: "Spotter", icon: Activity },
-  { id: "chart", label: "Chart", icon: FileText },
-  { id: "log", label: "Log", icon: BookOpen },
+  { id: "chart", label: "Scan", icon: FileText },
+  { id: "log", label: "Training log", icon: BookOpen },
   { id: "profile", label: "Profile", icon: UserRound },
 ];
+
+export function Modal({ labelledBy, onClose, className, children }: {
+  labelledBy: string;
+  onClose: () => void;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const trigger = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    dialog.showModal();
+    document.body.style.overflow = "hidden";
+    return () => {
+      dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={labelledBy}
+      className={className}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
 
 const NOTICE_TONE = { error: "bad", preview: "warn", info: "ok" } as const;
 
@@ -48,6 +91,9 @@ export default function AppShell({
 
   return (
     <div className="flex min-h-dvh flex-col bg-page text-ink lg:flex-row">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-surface focus:p-3">
+        Skip to content
+      </a>
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 select-none flex-col border-r border-line p-3 lg:flex">
         <button
@@ -95,7 +141,7 @@ export default function AppShell({
             title="Prism scores, Sarvam API status and storage health"
           >
             <Gauge />
-            <span className="min-w-0 flex-1 truncate">Under the hood</span>
+            <span className="min-w-0 flex-1 truncate">Diagnostics</span>
             {liveMeta && <span className="meta">{liveMeta}</span>}
           </button>
 
@@ -111,7 +157,7 @@ export default function AppShell({
       </aside>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-page px-4 lg:hidden">
+      <header className="sticky top-0 z-30 flex min-h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-2 border-b border-line bg-page px-4 pt-[env(safe-area-inset-top)] lg:hidden">
         <Wordmark />
 
         <div className="flex items-center gap-2">
@@ -123,7 +169,7 @@ export default function AppShell({
             type="button"
             onClick={onOpenJudgeDrawer}
             className="btn btn-secondary btn-sm"
-            aria-label="Under the hood"
+            aria-label="Diagnostics"
           >
             <Gauge className="text-ink-3" />
             {liveMeta && <span className="meta">{liveProductCount}</span>}
@@ -132,9 +178,9 @@ export default function AppShell({
       </header>
 
       {/* Content */}
-      <main className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-0">
+      <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
         {notice && (
-          <div className="fixed bottom-20 left-4 right-4 z-40 sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6">
+          <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6">
             <div
               role="status"
               className="card enter flex items-start justify-between gap-3 px-4 py-3 text-[13px] text-ink shadow-float"
@@ -166,7 +212,7 @@ export default function AppShell({
             onClick={onOpenJudgeDrawer}
             className="rounded-sm text-ink-2 underline decoration-line-strong underline-offset-4 transition-colors duration-150 hover:text-ink"
           >
-            Inspect Prism and Sarvam telemetry
+            Open diagnostics
           </button>
         </footer>
       </main>
@@ -184,10 +230,11 @@ export default function AppShell({
               type="button"
               onClick={() => onTabChange(id)}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-12 flex-col items-center justify-center gap-1 text-xs transition-colors duration-150 ${
+              className={`relative flex min-h-12 flex-col items-center justify-center gap-1 text-xs transition-colors duration-150 ${
                 active ? "font-medium text-accent-ink" : "text-ink-3"
               }`}
             >
+              {active && <span aria-hidden="true" className="absolute -top-1 h-0.5 w-5 rounded-full bg-current" />}
               <Icon />
               <span>{label}</span>
             </button>
@@ -197,24 +244,19 @@ export default function AppShell({
 
       {/* Language picker */}
       {langModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4"
-          onClick={() => setLangModalOpen(false)}
+        <Modal
+          labelledBy="lang-title"
+          onClose={() => setLangModalOpen(false)}
+          className="fixed inset-x-0 bottom-0 mt-auto max-h-[85dvh] w-full max-w-none overflow-hidden rounded-t-2xl border border-line bg-surface text-ink shadow-float backdrop:bg-ink/40 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-2xl"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="lang-title"
-            className="enter w-full space-y-5 rounded-t-2xl border border-line bg-surface p-6 shadow-float sm:max-w-lg sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4">
+          <div className="flex max-h-[85dvh] flex-col">
+            <div className="flex shrink-0 items-start justify-between gap-4 p-5">
               <div>
                 <h2 id="lang-title" className="section-title">
                   Coaching language
                 </h2>
                 <p className="mt-1 text-[13px] text-ink-2">
-                  Voice cues, prompts and translations switch to the language you pick
+                  Choose a language for voice cues and supported translations. Menus stay in English
                 </p>
               </div>
               <button
@@ -227,7 +269,7 @@ export default function AppShell({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 overflow-y-auto overscroll-contain px-5 pb-5">
               {INDIAN_LANGUAGES.map((lang) => {
                 const selected = lang.code === language.code;
                 return (
@@ -253,7 +295,7 @@ export default function AppShell({
               })}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 import { getRepository } from "@/lib/repository";
@@ -12,21 +12,44 @@ const SCRYPT_KEY_LENGTH = 64;
 // Passwords: scrypt with a 16-byte random salt, stored as "saltHex:hashHex"
 // ---------------------------------------------------------------------------
 
-export function hashPassword(password: string): string {
+// Async scrypt: the work runs on the libuv thread pool, so hashing never blocks the event loop.
+function scryptAsync(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, SCRYPT_KEY_LENGTH, (err, derivedKey) => (err ? reject(err) : resolve(derivedKey)));
+  });
+}
+
+/** ASYNC: always `await` this. */
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
-  const hash = scryptSync(password, salt, SCRYPT_KEY_LENGTH).toString("hex");
+  const hash = (await scryptAsync(password, salt)).toString("hex");
   return `${salt}:${hash}`;
 }
 
-export function verifyPassword(password: string, stored: string | null): boolean {
+/** ASYNC: always `await` this. An un-awaited call is a truthy Promise and would accept any password. */
+export async function verifyPassword(password: string, stored: string | null): Promise<boolean> {
   if (!stored) return false;
   const [salt, hashHex] = stored.split(":");
   if (!salt || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
   if (expected.length !== SCRYPT_KEY_LENGTH) return false;
-  const actual = scryptSync(password, salt, SCRYPT_KEY_LENGTH);
+  const actual = await scryptAsync(password, salt);
   // Lengths are equal here, which timingSafeEqual requires.
   return timingSafeEqual(actual, expected);
+}
+
+// A real, well-formed hash of a random password that nobody knows. Computed once per server instance.
+let dummyHashPromise: Promise<string> | null = null;
+
+/**
+ * Spends the same scrypt work as a real check and always returns false.
+ * Used when no account (or no password) exists for an email, so the response time
+ * does not reveal whether the email is registered.
+ */
+export async function verifyDummyPassword(password: string): Promise<false> {
+  if (!dummyHashPromise) dummyHashPromise = hashPassword(randomBytes(32).toString("hex"));
+  await verifyPassword(password, await dummyHashPromise);
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -47,6 +70,11 @@ export async function createSession(userId: string): Promise<string> {
 
 export async function revokeSession(rawToken: string): Promise<void> {
   await getRepository().deleteAuthSession(hashToken(rawToken));
+}
+
+/** Signs the user out everywhere: deletes every session row for this user. */
+export async function revokeAllSessions(userId: string): Promise<void> {
+  await getRepository().revokeAllUserSessions(userId);
 }
 
 export function setSessionCookie(res: NextResponse, rawToken: string): void {

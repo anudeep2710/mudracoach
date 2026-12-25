@@ -6,6 +6,7 @@ const SESSION_COOKIE_NAME = "mudra_session";
 
 // Lightweight sliding-window limiter. State is per server instance (see db/NEON_SETUP.md):
 // on Vercel each warm lambda keeps its own counters, so this is credit protection, not a hard quota.
+// The whole-instance Sarvam ceiling is deliberately low for that reason.
 
 export interface RateLimitOptions {
   limit: number;
@@ -18,12 +19,16 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
-/** 45 Sarvam calls per 10 minutes per user/IP. */
-export const SARVAM_LIMIT: RateLimitOptions = { limit: 45, windowMs: 10 * 60 * 1000 };
-/** Per-IP ceiling across all sessions on that IP (higher, since a venue or office shares one IP). */
+/** 35 Sarvam calls per 10 minutes per verified user. */
+export const SARVAM_LIMIT: RateLimitOptions = { limit: 35, windowMs: 10 * 60 * 1000 };
+/** Per-IP ceiling across all accounts on that IP (higher, since a venue or office shares one IP). */
 export const SARVAM_IP_LIMIT: RateLimitOptions = { limit: 150, windowMs: 10 * 60 * 1000 };
 /** Whole-instance ceiling so many distinct IPs cannot drain the credit balance together. */
-export const SARVAM_GLOBAL_LIMIT: RateLimitOptions = { limit: 400, windowMs: 10 * 60 * 1000 };
+export const SARVAM_GLOBAL_LIMIT: RateLimitOptions = { limit: 150, windowMs: 10 * 60 * 1000 };
+/** Sign-in attempts per email address, whatever IP they come from. */
+export const SIGNIN_EMAIL_LIMIT: RateLimitOptions = { limit: 10, windowMs: 10 * 60 * 1000 };
+/** Database writes (sessions, scans, logs, profile) per verified user. */
+export const DB_WRITE_LIMIT: RateLimitOptions = { limit: 60, windowMs: 10 * 60 * 1000 };
 
 const MAX_KEYS = 5000;
 
@@ -60,17 +65,48 @@ export function rateLimit(key: string, options: RateLimitOptions = SARVAM_LIMIT)
   return { allowed: true, remaining: options.limit - hits.length, retryAfterSec: 0 };
 }
 
-export function clientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || req.headers.get("x-real-ip")?.trim() || "unknown";
+/** Reads the bucket without recording a hit (used to reject before doing expensive work). */
+export function rateLimitPeek(key: string, options: RateLimitOptions): RateLimitResult {
+  const now = Date.now();
+  const cutoff = now - options.windowMs;
+  const hits = (store().get(key) ?? []).filter((t) => t > cutoff);
+  if (hits.length >= options.limit) {
+    return { allowed: false, remaining: 0, retryAfterSec: Math.max(1, Math.ceil((hits[0] + options.windowMs - now) / 1000)) };
+  }
+  return { allowed: true, remaining: options.limit - hits.length, retryAfterSec: 0 };
+}
+
+function cleanIp(value: string | null | undefined): string {
+  const ip = (value ?? "").trim();
+  // Bound the length so a hostile header cannot create huge map keys.
+  return ip && ip.length <= 64 ? ip : "";
 }
 
 /**
- * Per-user key when the request carries a session cookie, otherwise per-IP.
- * The cookie is hashed, not looked up, so this costs no database query. A forged cookie could
- * open a fresh per-session bucket, which is why callers also charge the IP and global buckets.
+ * The caller's IP for rate limiting.
+ * Order: the platform-owned header (Vercel overwrites it, the client cannot set it), then x-real-ip,
+ * then the RIGHTMOST x-forwarded-for entry (the one appended by the nearest proxy). The leftmost
+ * x-forwarded-for entry is whatever the client typed, so it is never used.
  */
-export function rateLimitKey(req: NextRequest): string {
+export function clientIp(req: NextRequest): string {
+  const platform = cleanIp(req.headers.get("x-vercel-forwarded-for")?.split(",")[0]);
+  if (platform) return platform;
+  const real = cleanIp(req.headers.get("x-real-ip"));
+  if (real) return real;
+  const chain = (req.headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((part) => cleanIp(part))
+    .filter(Boolean);
+  return chain.length ? chain[chain.length - 1] : "unknown";
+}
+
+/**
+ * Rate-limit key. With a `verifiedUserId` (looked up from the session in the database) the key is
+ * per-user. Without one it falls back to the old behaviour: hash of the session cookie, else IP.
+ * The cookie fallback is NOT verified, so credit-spending routes must pass the verified user id.
+ */
+export function rateLimitKey(req: NextRequest, verifiedUserId?: string | null): string {
+  if (verifiedUserId) return `u:${verifiedUserId}`;
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (token && /^[a-f0-9]{64}$/.test(token)) {
     return `s:${createHash("sha256").update(token).digest("hex").slice(0, 32)}`;

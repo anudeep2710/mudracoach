@@ -276,6 +276,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
         setCamera("on");
 
         let lastVideoTime = -1;
+        let lastDetectTs = 0;
         let lastLandmarks: PoseLandmark[] | null = null;
         let lastResult: ReturnType<typeof processFrame> | null = null;
 
@@ -296,9 +297,10 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
             if (video.currentTime !== lastVideoTime) {
               lastVideoTime = video.currentTime;
               const now = performance.now();
+              lastDetectTs = Math.max(Math.floor(now), lastDetectTs + 1);
               let detected: PoseLandmark[] | null = null;
               try {
-                detected = landmarker.detectForVideo(video, now).landmarks?.[0] ?? null;
+                detected = landmarker.detectForVideo(video, lastDetectTs).landmarks?.[0] ?? null;
               } catch {
                 detected = null;
               }
@@ -345,10 +347,19 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
     }
   }, [startCamera]);
 
-  const setDemoScenario = useCallback((scenario: DemoScenario) => {
-    scenarioRef.current = scenario;
-    setDemoScenarioState(scenario);
-  }, []);
+  const setDemoScenario = useCallback(
+    (scenario: DemoScenario) => {
+      scenarioRef.current = scenario;
+      setDemoScenarioState(scenario);
+      if (!liveRef.current) {
+        // Immediately sample peak-depth phase (2000 ms in the 4 s rep cycle) so a form check sees the true scenario frame.
+        const aspect = DEMO_WIDTH / DEMO_HEIGHT;
+        const landmarks = demoLandmarks(exerciseRef.current, scenario, 2000, injuryRef.current, aspect);
+        processFrame(landmarks, aspect, performance.now(), "demo");
+      }
+    },
+    [processFrame]
+  );
 
   // Guided demo loop: runs whenever the camera is not on (including while it is starting).
   useEffect(() => {

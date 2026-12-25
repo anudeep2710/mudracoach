@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Camera, Mic, Play, RefreshCw, Square, Volume2 } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
@@ -29,8 +29,24 @@ export default function SpotterWorkspace({
   onCheckForm,
 }: SpotterWorkspaceProps) {
   const [recording, setRecording] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const { telemetry } = engine;
   const isDesk = exercise === "Desk Posture";
@@ -42,7 +58,7 @@ export default function SpotterWorkspace({
     ? { tone: "stage-bad", label: telemetry.formHint || "Stop and adjust" }
     : telemetry.status === "drift"
     ? { tone: "stage-warn", label: telemetry.formHint || "Adjust alignment" }
-    : { tone: "stage-ok", label: "Aligned, safe range" };
+    : { tone: "stage-ok", label: "Form looks steady" };
 
   const metrics = [
     { label: telemetry.primaryMetricLabel, value: telemetry.primaryMetricValue },
@@ -56,8 +72,10 @@ export default function SpotterWorkspace({
       return;
     }
 
+    setMicError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
 
@@ -66,15 +84,17 @@ export default function SpotterWorkspace({
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        void coach.sendVoiceCommand(blob);
+        streamRef.current = null;
+        const mime = recorder.mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: mime });
+        if (blob.size > 0) void coach.sendVoiceCommand(blob);
       };
 
       recorderRef.current = recorder;
       recorder.start();
       setRecording(true);
     } catch {
-      void coach.quickCoachPrompt(language.sampleVoiceCommand);
+      setMicError("Mic access is off. Try an example below or allow microphone access in your browser.");
     }
   };
 
@@ -94,9 +114,12 @@ export default function SpotterWorkspace({
 
   const context = [
     `Cues in ${language.name}`,
-    user.injuryFlags.length > 0 ? `Protecting ${lowerList(user.injuryFlags)}` : null,
+    user.injuryFlags.length > 0 ? `Focus area: ${lowerList(user.injuryFlags)}` : null,
     user.activePhysioNote ? "Physio note active" : null,
   ].filter(Boolean);
+
+  const replyAlreadyInLang =
+    coach.coach?.mode === "live" && coach.coach.languageCode === language.code;
 
   const cueText =
     coach.voiceCue?.text ||
@@ -128,14 +151,14 @@ export default function SpotterWorkspace({
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
         {/* The stage: the one rich moment on this screen */}
         <div className="space-y-4 xl:col-span-8">
-          <div className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl bg-stage sm:aspect-[16/10]">
+          <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl bg-stage">
             <video ref={engine.videoRef} className="hidden" playsInline muted />
-            <canvas ref={engine.canvasRef} width={640} height={360} className="h-full w-full object-cover" />
+            <canvas ref={engine.canvasRef} width={640} height={360} className="h-full w-full object-contain" />
 
             <div className="pointer-events-none absolute left-3 right-3 top-3 flex items-start justify-between gap-2">
               <div className="flex flex-wrap items-stretch gap-2">
                 <div className="flex h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 text-[13px] text-stage-ink-2">
-                  <span>{isDesk ? "Hold" : "Reps"}</span>
+                  <span>{engine.source === "demo" ? "Demo · sample reps" : "Live camera"}</span>
                   <span className="figure text-sm text-stage-ink">
                     {isDesk ? `${telemetry.holdSeconds}s` : telemetry.reps}
                   </span>
@@ -162,11 +185,11 @@ export default function SpotterWorkspace({
                 {engine.camera === "off" ? (
                   <button type="button" onClick={() => void engine.startCamera()} className="btn btn-stage btn-sm">
                     <Camera />
-                    <span>Camera</span>
+                    <span>Start camera</span>
                   </button>
                 ) : (
                   <button type="button" onClick={engine.stopCamera} className="btn btn-stage btn-sm">
-                    {engine.camera === "starting" ? "Starting camera" : "Back to demo"}
+                    {engine.camera === "starting" ? "Starting camera" : "Stop camera"}
                   </button>
                 )}
               </div>
@@ -234,7 +257,7 @@ export default function SpotterWorkspace({
                     disabled={coach.busy.evaluating}
                     className="btn btn-secondary"
                   >
-                    Test form drift
+                    See a correction
                   </button>
                   <button
                     type="button"
@@ -242,12 +265,16 @@ export default function SpotterWorkspace({
                     disabled={coach.busy.evaluating}
                     className="btn btn-secondary"
                   >
-                    Test aligned form
+                    See steady form
                   </button>
                 </>
               )}
               <button type="button" onClick={onCheckForm} disabled={coach.busy.evaluating} className="btn btn-primary">
-                {coach.busy.evaluating ? "Checking" : "Check form"}
+                {coach.busy.evaluating
+                  ? "Checking"
+                  : engine.source === "demo"
+                  ? "Try a sample form check"
+                  : "Check form"}
               </button>
             </div>
           </div>
@@ -278,6 +305,12 @@ export default function SpotterWorkspace({
                 </p>
               </div>
             </div>
+
+            {micError && (
+              <p role="alert" className="text-[13px] text-ink-2">
+                {micError}
+              </p>
+            )}
 
             {coach.voiceCommand?.transcript && (
               <div className="well px-3 py-2">
@@ -322,10 +355,12 @@ export default function SpotterWorkspace({
               >
                 <Volume2 className="text-ink-3" />
                 {coach.busy.translating ? (
-                  "Translating"
+                  "Working"
+                ) : replyAlreadyInLang ? (
+                  <span>Play reply</span>
                 ) : (
                   <span>
-                    Listen in <span lang={nativeLang}>{language.nativeName}</span>
+                    Translate and play in <span lang={nativeLang}>{language.nativeName}</span>
                   </span>
                 )}
               </button>
@@ -355,24 +390,30 @@ export default function SpotterWorkspace({
               </p>
             )}
 
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => void coach.saveSession()}
-                disabled={coach.busy.saving}
-                className="btn btn-secondary btn-lg flex-1"
-              >
-                {coach.busy.saving ? "Logging set" : "Finish and log set"}
-              </button>
-              <button
-                type="button"
-                onClick={engine.resetCounter}
-                className="btn btn-ghost btn-lg"
-                title="Reset rep counter"
-              >
-                Reset
-              </button>
-            </div>
+            {engine.source === "live" ? (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void coach.saveSession()}
+                  disabled={coach.busy.saving}
+                  className="btn btn-secondary btn-lg flex-1"
+                >
+                  {coach.busy.saving ? "Saving set" : "Save set"}
+                </button>
+                <button
+                  type="button"
+                  onClick={engine.resetCounter}
+                  className="btn btn-ghost btn-lg"
+                  title="Reset rep counter"
+                >
+                  Reset count
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs text-ink-3">
+                Sample reps are not saved. Choose Start camera to record and save your own set.
+              </p>
+            )}
           </section>
         </div>
       </div>

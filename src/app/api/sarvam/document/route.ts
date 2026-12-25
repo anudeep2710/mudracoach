@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { assertSameOrigin, handle, requireUser } from "@/lib/http";
 import {
   badRequest,
   getSarvamKey,
@@ -9,6 +10,29 @@ import {
   thrownFailureReason,
   upstreamFailureReason,
 } from "@/lib/sarvam";
+
+const ALLOWED_DOC_MIMES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
+const JOB_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
+
+function hasValidDocMagic(bytes: Uint8Array, mime: string): boolean {
+  if (bytes.length < 12) return false;
+  if (mime === "application/pdf") {
+    return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d; // %PDF-
+  }
+  if (mime === "image/png") {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (mime === "image/jpeg") {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === "image/webp") {
+    return (
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    );
+  }
+  return false;
+}
 
 export const dynamic = "force-dynamic";
 // Document AI is an async job (submit -> poll -> fetch results), so this route needs a longer budget.
@@ -108,161 +132,171 @@ const SAMPLE_DOCS: Record<string, { title: string; extractedText: string; redFla
 // Product 3: Sarvam Document AI (Sarvam Vision)
 // Endpoint: POST https://api.sarvam.ai/doc-ai/v1/job/parse -> poll /status -> fetch /results
 export async function POST(req: NextRequest) {
-  const startedAt = Date.now();
+  return handle(async () => {
+    const startedAt = Date.now();
+    assertSameOrigin(req);
+    const user = await requireUser(req);
 
-  // Cheap early rejection using the declared size, before the body is read into memory.
-  const declared = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MAX_FILE_BYTES + 64 * 1024) {
-    return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
-  }
-
-  let formData: FormData;
-  try {
-    formData = await req.formData();
-  } catch {
-    return badRequest("Send the document as multipart form data with a 'file' field.");
-  }
-
-  const fileEntry = formData.get("file");
-  // A non-string form entry is a File; checked this way so it does not depend on a global `File`.
-  const file = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
-  const sampleEntry = formData.get("sampleType");
-  const sampleType = typeof sampleEntry === "string" ? sampleEntry : "";
-
-  if (!file && sampleType) {
-    const picked = SAMPLE_DOCS[sampleType];
-    if (!picked) return badRequest(`Unknown sampleType. Use one of: ${Object.keys(SAMPLE_DOCS).join(", ")}.`);
-    return sarvamResponse<DocumentData>({
-      mode: "preview",
-      reason: "This is a built-in sample document, not a scan of your own file and not your health data.",
-      data: { ...picked, parsed: false, source: "sample" },
-      latencyMs: Date.now() - startedAt,
-    });
-  }
-
-  if (!file) return badRequest("Please attach a PDF or image file.");
-  if (file.size > MAX_FILE_BYTES) return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
-  if (file.type && file.type !== "application/pdf" && !file.type.startsWith("image/")) {
-    return badRequest("Unsupported file type. Please upload a PDF or an image.");
-  }
-
-  const title = (file.name || "Uploaded document").slice(0, 200);
-
-  // Preview for a real upload never contains extracted values: nothing was read, so nothing is shown.
-  const preview = (reason: string, jobId?: string) =>
-    sarvamResponse<DocumentData>({
-      mode: "preview",
-      reason,
-      data: {
-        title,
-        extractedText: "",
-        redFlags: [],
-        guidance: [],
-        parsed: false,
-        source: "upload",
-        ...(jobId ? { jobId } : {}),
-      },
-      latencyMs: Date.now() - startedAt,
-    });
-
-  if (getSarvamKey() === null) {
-    return preview(
-      "Connect Sarvam to parse real documents (set SARVAM_API_KEY on the server). Your file was not read and no values were extracted from it."
-    );
-  }
-  const gate = liveGate(req);
-  if (!gate.live) {
-    // Rate limited: still nothing was read, and nothing is invented.
-    return preview(`${gate.reason} Your file was not read and no values were extracted from it.`);
-  }
-  const apiKey = gate.apiKey;
-
-  try {
-    const upstreamForm = new FormData();
-    upstreamForm.append("file", file, file.name || "document");
-    upstreamForm.append("output_format", "md");
-
-    const createRes = await sarvamFetch(
-      "/doc-ai/v1/job/parse",
-      { method: "POST", headers: sarvamHeaders(apiKey), body: upstreamForm },
-      20000
-    );
-    if (!createRes.ok) {
-      return preview(`${await upstreamFailureReason("Sarvam Document AI", createRes)} Your file was not parsed.`);
+    // Cheap early rejection using the declared size, before the body is read into memory.
+    const declared = Number(req.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_FILE_BYTES + 64 * 1024) {
+      return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
     }
 
-    const jobData: unknown = await createRes.json();
-    const job = isRecord(jobData) ? jobData : {};
-    const jobId = typeof job.job_id === "string" ? job.job_id : "";
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      return badRequest("Send the document as multipart form data with a 'file' field.");
+    }
 
-    const live = (text: string, id?: string) =>
+    const fileEntry = formData.get("file");
+    // A non-string form entry is a File; checked this way so it does not depend on a global `File`.
+    const file = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
+    const sampleEntry = formData.get("sampleType");
+    const sampleType = typeof sampleEntry === "string" ? sampleEntry : "";
+
+    if (!file && sampleType) {
+      const picked = SAMPLE_DOCS[sampleType];
+      if (!picked) return badRequest(`Unknown sampleType. Use one of: ${Object.keys(SAMPLE_DOCS).join(", ")}.`);
+      return sarvamResponse<DocumentData>({
+        mode: "preview",
+        reason: "This is a built-in sample document, not a scan of your own file and not your health data.",
+        data: { ...picked, parsed: false, source: "sample" },
+        latencyMs: Date.now() - startedAt,
+      });
+    }
+
+    if (!file) return badRequest("Please attach a PDF or image file.");
+    if (file.size > MAX_FILE_BYTES) return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
+    const mime = (file.type || "").trim().toLowerCase();
+    if (!ALLOWED_DOC_MIMES.has(mime)) {
+      return badRequest("Unsupported file type. Upload a PDF, PNG, JPEG, or WebP file.");
+    }
+    const headerBytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    if (!hasValidDocMagic(headerBytes, mime)) {
+      return badRequest("File contents do not match its file type. Upload a valid PDF, PNG, JPEG, or WebP file.");
+    }
+
+    const title = (file.name || "Uploaded document").slice(0, 200);
+
+    // Preview for a real upload never contains extracted values: nothing was read, so nothing is shown.
+    const preview = (reason: string, jobId?: string) =>
       sarvamResponse<DocumentData>({
-        mode: "live",
+        mode: "preview",
+        reason,
         data: {
           title,
-          extractedText: text.slice(0, MAX_TEXT_CHARS),
-          // This route only reads the document. Interpretation (red flags, guidance) is a separate step.
+          extractedText: "",
           redFlags: [],
           guidance: [],
-          parsed: true,
+          parsed: false,
           source: "upload",
-          ...(id ? { jobId: id } : {}),
+          ...(jobId ? { jobId } : {}),
         },
         latencyMs: Date.now() - startedAt,
       });
 
-    if (!jobId) {
-      // Some responses carry the parsed text directly instead of a job id.
-      const immediate = extractReadableText(jobData).trim();
-      if (!immediate) return preview("Sarvam Document AI did not return any readable text for this file.");
-      return live(immediate);
+    if (getSarvamKey() === null) {
+      return preview(
+        "Connect Sarvam to parse real documents (set SARVAM_API_KEY on the server). Your file was not read and no values were extracted from it."
+      );
     }
+    const gate = liveGate(req, user.id);
+    if (!gate.live) {
+      // Rate limited: still nothing was read, and nothing is invented.
+      return preview(`${gate.reason} Your file was not read and no values were extracted from it.`);
+    }
+    const apiKey = gate.apiKey;
 
-    let status = typeof job.status === "string" ? job.status.toLowerCase() : "pending";
-    const finished = ["completed", "partially_completed", "failed", "rejected"];
-    const safeId = encodeURIComponent(jobId);
+    try {
+      const upstreamForm = new FormData();
+      upstreamForm.append("file", file, file.name || "document");
+      upstreamForm.append("output_format", "md");
 
-    while (!finished.includes(status) && Date.now() - startedAt < POLL_DEADLINE_MS) {
-      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-      try {
-        const statusRes = await sarvamFetch(`/doc-ai/v1/job/${safeId}/status`, { headers: sarvamHeaders(apiKey) }, 8000);
-        if (statusRes.ok) {
-          const statusData: unknown = await statusRes.json();
-          if (isRecord(statusData) && typeof statusData.status === "string") status = statusData.status.toLowerCase();
-        }
-      } catch {
-        // A single failed poll is not fatal; keep polling until the deadline.
+      const createRes = await sarvamFetch(
+        "/doc-ai/v1/job/parse",
+        { method: "POST", headers: sarvamHeaders(apiKey), body: upstreamForm },
+        20000
+      );
+      if (!createRes.ok) {
+        return preview(`${await upstreamFailureReason("Sarvam Document AI", createRes)} Your file was not parsed.`);
       }
-    }
 
-    if (status === "failed" || status === "rejected") {
-      return preview(`Sarvam Document AI could not parse this file (job ${status}). Try a clearer scan or a PDF.`, jobId);
-    }
-    if (!finished.includes(status)) {
-      return preview("Sarvam Document AI is still processing this file. Please try again in a moment.", jobId);
-    }
+      const jobData: unknown = await createRes.json();
+      const job = isRecord(jobData) ? jobData : {};
+      const rawJobId = typeof job.job_id === "string" ? job.job_id.trim() : "";
+      const jobId = JOB_ID_RE.test(rawJobId) ? rawJobId : "";
 
-    // Worst case so far is ~49.5 s (last poll starts just before 40 s: 1.5 s wait + 8 s timeout).
-    const remaining = TOTAL_BUDGET_MS - (Date.now() - startedAt);
-    const resultsTimeout = Math.max(3000, Math.min(15000, remaining));
-    const resultsRes = await sarvamFetch(
-      `/doc-ai/v1/job/${safeId}/results`,
-      { headers: sarvamHeaders(apiKey) },
-      resultsTimeout
-    );
-    if (!resultsRes.ok) {
-      return preview(`${await upstreamFailureReason("Sarvam Document AI", resultsRes)} The parsed text could not be fetched.`, jobId);
-    }
+      const live = (text: string, id?: string) =>
+        sarvamResponse<DocumentData>({
+          mode: "live",
+          data: {
+            title,
+            extractedText: text.slice(0, MAX_TEXT_CHARS),
+            // This route only reads the document. Interpretation (red flags, guidance) is a separate step.
+            redFlags: [],
+            guidance: [],
+            parsed: true,
+            source: "upload",
+            ...(id ? { jobId: id } : {}),
+          },
+          latencyMs: Date.now() - startedAt,
+        });
 
-    const contentType = resultsRes.headers.get("content-type") ?? "";
-    const results: unknown = contentType.includes("json") ? await resultsRes.json() : await resultsRes.text();
-    const extractedText = extractReadableText(results).trim();
-    if (!extractedText) {
-      return preview("Sarvam Document AI finished, but no readable text was found in this file.", jobId);
-    }
+      if (!jobId) {
+        // Some responses carry the parsed text directly instead of a job id.
+        const immediate = extractReadableText(jobData).trim();
+        if (!immediate) return preview("Sarvam Document AI did not return a valid job id or readable text for this file.");
+        return live(immediate);
+      }
 
-    return live(extractedText, jobId);
-  } catch (err) {
-    return preview(`${thrownFailureReason("Sarvam Document AI", err)} Your file was not parsed.`);
-  }
+      let status = typeof job.status === "string" ? job.status.toLowerCase() : "pending";
+      const finished = ["completed", "partially_completed", "failed", "rejected"];
+      const safeId = encodeURIComponent(jobId);
+
+      while (!finished.includes(status) && Date.now() - startedAt < POLL_DEADLINE_MS) {
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        try {
+          const statusRes = await sarvamFetch(`/doc-ai/v1/job/${safeId}/status`, { headers: sarvamHeaders(apiKey) }, 8000);
+          if (statusRes.ok) {
+            const statusData: unknown = await statusRes.json();
+            if (isRecord(statusData) && typeof statusData.status === "string") status = statusData.status.toLowerCase();
+          }
+        } catch {
+          // A single failed poll is not fatal; keep polling until the deadline.
+        }
+      }
+
+      if (status === "failed" || status === "rejected") {
+        return preview(`Sarvam Document AI could not parse this file (job ${status}). Try a clearer scan or a PDF.`, jobId);
+      }
+      if (!finished.includes(status)) {
+        return preview("Sarvam Document AI is still processing this file. Please try again in a moment.", jobId);
+      }
+
+      // Worst case so far is ~49.5 s (last poll starts just before 40 s: 1.5 s wait + 8 s timeout).
+      const remaining = TOTAL_BUDGET_MS - (Date.now() - startedAt);
+      const resultsTimeout = Math.max(3000, Math.min(15000, remaining));
+      const resultsRes = await sarvamFetch(
+        `/doc-ai/v1/job/${safeId}/results`,
+        { headers: sarvamHeaders(apiKey) },
+        resultsTimeout
+      );
+      if (!resultsRes.ok) {
+        return preview(`${await upstreamFailureReason("Sarvam Document AI", resultsRes)} The parsed text could not be fetched.`, jobId);
+      }
+
+      const contentType = resultsRes.headers.get("content-type") ?? "";
+      const results: unknown = contentType.includes("json") ? await resultsRes.json() : await resultsRes.text();
+      const extractedText = extractReadableText(results).trim();
+      if (!extractedText) {
+        return preview("Sarvam Document AI finished, but no readable text was found in this file.", jobId);
+      }
+
+      return live(extractedText, jobId);
+    } catch (err) {
+      return preview(`${thrownFailureReason("Sarvam Document AI", err)} Your file was not parsed.`);
+    }
+  });
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSession, getCurrentUser, setSessionCookie, toPublicUser } from "@/lib/auth";
-import { handle, HttpError } from "@/lib/http";
+import { assertSameOrigin, handle, HttpError } from "@/lib/http";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { getRepository } from "@/lib/repository";
 
@@ -11,6 +11,9 @@ export const dynamic = "force-dynamic";
 // become a real account via /api/auth/signup without losing any data.
 export async function POST(req: NextRequest) {
   return handle(async () => {
+    // No body, so there is no JSON content-type check to lean on: the origin is checked directly.
+    assertSameOrigin(req);
+
     // Already signed in (guest or real): reuse that account instead of creating another row.
     const existing = await getCurrentUser(req);
     if (existing) return NextResponse.json({ user: existing, reused: true });

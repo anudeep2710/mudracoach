@@ -4,6 +4,8 @@ import {
   asMode,
   asString,
   asStringArray,
+  assertSameOrigin,
+  assertWriteAllowed,
   handle,
   HttpError,
   parseLimit,
@@ -30,7 +32,9 @@ export async function GET(req: NextRequest) {
 // Caps: 64 KB body, 20,000 chars of text, 20 red flags / guidance items of 500 chars each.
 export async function POST(req: NextRequest) {
   return handle(async () => {
+    assertSameOrigin(req);
     const user = await requireUser(req);
+    assertWriteAllowed(user.id);
     const body = await readJsonBody(req, MAX_BODY_BYTES);
 
     const title = asString(body.title, 200);

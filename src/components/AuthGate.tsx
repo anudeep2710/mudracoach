@@ -18,11 +18,11 @@ export const INJURY_OPTIONS = [
   "Neck",
 ] as const;
 
-const SETTING_OPTIONS = [
-  { id: "local_gym", label: "Local gym" },
-  { id: "home_no_equipment", label: "Home, bodyweight" },
-  { id: "home_basic_equipment", label: "Home, dumbbells" },
-  { id: "outdoor_park", label: "Outdoor or park" },
+export const SETTING_OPTIONS = [
+  { id: "local_gym", label: "Gym" },
+  { id: "home_no_equipment", label: "Home, no equipment" },
+  { id: "home_basic_equipment", label: "Home, basic equipment" },
+  { id: "outdoor_park", label: "Outdoors" },
 ] as const;
 
 const GOAL_OPTIONS = [
@@ -32,16 +32,19 @@ const GOAL_OPTIONS = [
   { id: "rehab_recovery", label: "Injury rehab" },
 ] as const;
 
-const TONE_OPTIONS = [
-  { id: "supportive", label: "Supportive trainer", desc: "Encouraging, clear cues" },
-  { id: "tough_love", label: "Strict akhada", desc: "Direct, no-excuses spotter" },
-  { id: "calm", label: "Calm physio", desc: "Gentle, joint-first rehab pace" },
+export const TONE_OPTIONS = [
+  { id: "supportive", label: "Encouraging" },
+  { id: "tough_love", label: "Direct" },
+  { id: "calm", label: "Calm" },
+  { id: "energetic", label: "Upbeat" },
 ] as const;
 
-const DIET_OPTIONS = [
-  { id: "veg", label: "Veg ghar-ka-khana" },
-  { id: "eggetarian", label: "Eggetarian" },
-  { id: "non_veg", label: "Non-veg Indian" },
+export const DIET_OPTIONS = [
+  { id: "veg", label: "Vegetarian" },
+  { id: "eggetarian", label: "Vegetarian with eggs" },
+  { id: "non_veg", label: "Non-vegetarian" },
+  { id: "vegan", label: "Vegan" },
+  { id: "jain", label: "Jain" },
 ] as const;
 
 interface AuthGateProps {
@@ -54,6 +57,9 @@ interface AuthGateProps {
   onUpdateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
   onClearError: () => void;
 }
+
+type AuthField = "name" | "email" | "password";
+type FieldErrors = Partial<Record<AuthField, string>>;
 
 // Side-on squat in drift, in stage coordinates. The readouts below are measured from these points.
 const POSE = {
@@ -81,7 +87,7 @@ function StagePreview() {
   return (
     <div
       role="img"
-      aria-label="The live spotter judging a squat: knee at 75 degrees, back at 55 degrees, with a spoken correction in Hindi"
+      aria-label="Sample squat. Knee at 75 degrees, back at 55 degrees, with a voice cue in Hindi."
       className="relative aspect-[4/5] w-full overflow-hidden bg-stage sm:aspect-[4/3] lg:aspect-auto lg:h-full"
     >
       <svg viewBox="0 0 640 480" preserveAspectRatio="xMidYMid meet" className="h-full w-full" aria-hidden="true">
@@ -129,6 +135,7 @@ function StagePreview() {
       </svg>
 
       <div className="absolute left-4 top-4 flex flex-wrap items-center gap-2">
+        <span className="basis-full text-sm font-medium text-stage-ink">Sample squat</span>
         <div className="flex h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 text-[13px] text-stage-ink-2">
           <span>Reps</span>
           <span className="figure text-sm text-stage-ink">7</span>
@@ -168,7 +175,9 @@ export default function AuthGate({
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [localErr, setLocalErr] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [pending, setPending] = useState<"signin" | "signup" | "guest" | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // 2-step personalization onboarding state
   const [step, setStep] = useState<1 | 2>(1);
@@ -185,48 +194,69 @@ export default function AuthGate({
 
   const switchTab = (tab: "signin" | "signup") => {
     setAuthTab(tab);
-    setLocalErr(null);
+    setFieldErrors({});
     onClearError();
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setLocalErr(null);
+    if (busy || pending) return;
     onClearError();
-
-    if (!email.trim() || !password) {
-      setLocalErr("Enter your email and password");
+    const errors: FieldErrors = {};
+    if (authTab === "signup" && !fullName.trim()) errors.name = "Enter your name";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = "Enter a valid email address";
+    if (!password) errors.password = "Enter your password";
+    else if (authTab === "signup" && password.trim().length < 8) errors.password = "Use at least 8 characters, excluding spaces at the ends";
+    setFieldErrors(errors);
+    const firstError = Object.keys(errors)[0];
+    if (firstError) {
+      e.currentTarget.querySelector<HTMLInputElement>(`#auth-${firstError}`)?.focus();
       return;
     }
-    if (authTab === "signup") {
-      if (!fullName.trim()) {
-        setLocalErr("Enter your name so your spotter can address you");
-        return;
+    setPending(authTab);
+    try {
+      if (authTab === "signup") {
+        await onSignUp({ email: email.trim(), password, fullName: fullName.trim() });
+      } else {
+        await onSignIn({ email: email.trim(), password });
       }
-      if (password.length < 6) {
-        setLocalErr("Password must be at least 6 characters");
-        return;
-      }
-      await onSignUp({ email: email.trim(), password, fullName: fullName.trim() });
-    } else {
-      await onSignIn({ email: email.trim(), password });
+    } finally {
+      setPending(null);
     }
+  };
+
+  const handleGuest = async () => {
+    if (busy || pending) return;
+    setFieldErrors({});
+    onClearError();
+    setPending("guest");
+    try {
+      await onGuest();
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const saveOnboarding = async (patch: ProfilePatch) => {
+    setSaveError(null);
+    onClearError();
+    const result = await onUpdateProfile({ ...patch, onboardingComplete: true });
+    if (!result.ok) setSaveError(result.error);
   };
 
   const handleCompleteOnboarding = async () => {
-    await onUpdateProfile({
+    await saveOnboarding({
       preferredLanguage,
       workoutSetting,
       fitnessGoal,
       coachingTone,
       dietPreference,
       injuryFlags,
-      onboardingComplete: true,
     });
   };
 
   const handleSkipOnboarding = async () => {
-    await onUpdateProfile({ preferredLanguage, onboardingComplete: true });
+    await saveOnboarding({ preferredLanguage });
   };
 
   // Signed in but onboarding incomplete -> two-step personalization
@@ -243,6 +273,12 @@ export default function AuthGate({
               Skip for now
             </button>
           </div>
+
+          {(saveError || error) && (
+            <p role="alert" className="rounded-lg border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-bad">
+              Could not save your profile. {saveError || error}
+            </p>
+          )}
 
           {step === 1 ? (
             <div className="space-y-6">
@@ -275,7 +311,7 @@ export default function AuthGate({
               </div>
 
               <button type="button" onClick={() => setStep(2)} className="btn btn-primary btn-lg w-full">
-                Next, protect your joints
+                Next
                 <ArrowRight />
               </button>
             </div>
@@ -284,13 +320,12 @@ export default function AuthGate({
               <div>
                 <h1 className="page-title">Tailor your spotter</h1>
                 <p className="page-sub">
-                  Flag any sensitive joints. MudraCoach tightens the pose thresholds and swaps exercises to protect
-                  them.
+                  Choose any areas you want your spotter to consider when giving cues.
                 </p>
               </div>
 
               <div className="space-y-2">
-                <div className="label">Joints to protect, optional</div>
+                <div className="label">Areas to keep in mind (optional)</div>
                 <div className="flex flex-wrap gap-2">
                   {INJURY_OPTIONS.map((flag) => {
                     const selected = injuryFlags.includes(flag);
@@ -348,7 +383,7 @@ export default function AuthGate({
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <div className="label">Spotter tone</div>
+                  <div className="label">Coaching style</div>
                   <div className="flex flex-col gap-2">
                     {TONE_OPTIONS.map((t) => (
                       <button
@@ -358,17 +393,14 @@ export default function AuthGate({
                         onClick={() => setCoachingTone(t.id)}
                         className="option"
                       >
-                        <span>
-                          <span className="block text-[13px] font-medium text-ink">{t.label}</span>
-                          <span className="block text-xs text-ink-3">{t.desc}</span>
-                        </span>
+                        <span className="text-[13px] font-medium text-ink">{t.label}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <div className="label">Diet</div>
+                  <div className="label">Food preferences</div>
                   <div className="flex flex-col gap-2">
                     {DIET_OPTIONS.map((d) => (
                       <button
@@ -395,7 +427,7 @@ export default function AuthGate({
                   disabled={busy}
                   className="btn btn-primary btn-lg flex-1"
                 >
-                  {busy ? "Saving profile" : "Start live spotter"}
+                  {busy ? "Saving profile" : "Open Spotter"}
                   <ArrowRight />
                 </button>
               </div>
@@ -407,7 +439,12 @@ export default function AuthGate({
   }
 
   // Signed-out landing: the pitch and the form on one side, the product on the other
-  const displayError = localErr || error;
+  const locked = busy || pending !== null;
+  const guestButton = (className: string) => (
+    <button type="button" onClick={handleGuest} disabled={locked} className={className}>
+      {pending === "guest" ? "Opening guest access..." : "Try without an account"}
+    </button>
+  );
 
   return (
     <div className="grid min-h-dvh grid-cols-1 bg-page lg:grid-cols-2">
@@ -415,29 +452,26 @@ export default function AuthGate({
         <Wordmark />
 
         <div className="mx-auto flex w-full max-w-[520px] flex-1 flex-col justify-center py-12 lg:mx-0">
-          <p className="meta">Resolution 02 · Hit the gym</p>
-
           <h1 className="mt-4 text-[32px] font-medium leading-9 text-ink sm:text-[44px] sm:leading-[48px] sm:tracking-[-0.02em]">
-            In a ₹800 local gym, nobody tells you your back is rounding until your disc slips
+            A spotter for your next set
           </h1>
 
           <p className="mt-6 max-w-[36rem] text-base leading-7 text-ink-2 sm:text-lg">
-            Prop your phone against your water bottle. MudraCoach tracks your joints live in your browser and
-            interrupts aloud in 10 Indian languages the second your form drifts, adapted to your injuries and physio
-            notes.
+            Set your phone on a steady surface. Get spoken form cues in your coaching language.
           </p>
 
           <div className="mt-10 max-w-sm space-y-4">
+            {guestButton("btn btn-secondary btn-lg w-full lg:hidden")}
             <div className="seg" role="group" aria-label="Account">
-              <button type="button" aria-pressed={authTab === "signup"} onClick={() => switchTab("signup")}>
+              <button type="button" disabled={locked} aria-pressed={authTab === "signup"} onClick={() => switchTab("signup")}>
                 Sign up
               </button>
-              <button type="button" aria-pressed={authTab === "signin"} onClick={() => switchTab("signin")}>
+              <button type="button" disabled={locked} aria-pressed={authTab === "signin"} onClick={() => switchTab("signin")}>
                 Sign in
               </button>
             </div>
 
-            <form onSubmit={handleAuthSubmit} className="space-y-3">
+            <form noValidate onSubmit={handleAuthSubmit} className="space-y-3">
               {authTab === "signup" && (
                 <div className="space-y-1">
                   <label className="label" htmlFor="auth-name">
@@ -447,11 +481,15 @@ export default function AuthGate({
                     id="auth-name"
                     type="text"
                     autoComplete="name"
+                    required
+                    maxLength={80}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={fieldErrors.name ? "auth-name-error" : undefined}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Anudeep"
                     className="field"
                   />
+                  {fieldErrors.name && <p id="auth-name-error" role="alert" className="text-[13px] text-bad">{fieldErrors.name}</p>}
                 </div>
               )}
 
@@ -463,11 +501,16 @@ export default function AuthGate({
                   id="auth-email"
                   type="email"
                   autoComplete="email"
+                  required
+                  maxLength={254}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
                   className="field"
                 />
+                {fieldErrors.email && <p id="auth-email-error" role="alert" className="text-[13px] text-bad">{fieldErrors.email}</p>}
               </div>
 
               <div className="space-y-1">
@@ -478,27 +521,35 @@ export default function AuthGate({
                   id="auth-password"
                   type="password"
                   autoComplete={authTab === "signup" ? "new-password" : "current-password"}
+                  required
+                  maxLength={authTab === "signup" ? 200 : undefined}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={[
+                    authTab === "signup" && "auth-password-hint",
+                    fieldErrors.password && "auth-password-error",
+                  ].filter(Boolean).join(" ") || undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={authTab === "signup" ? "6 or more characters" : "Password"}
                   className="field"
                 />
+                {authTab === "signup" && <p id="auth-password-hint" className="text-[13px] text-ink-2">Use at least 8 characters</p>}
+                {fieldErrors.password && <p id="auth-password-error" role="alert" className="text-[13px] text-bad">{fieldErrors.password}</p>}
               </div>
 
-              {displayError && (
+              {error && (
                 <p role="alert" className="flex items-start gap-2 text-[13px] text-bad">
                   <span className="dot mt-1.5" data-tone="bad" />
-                  <span>{displayError}</span>
+                  <span>{error}</span>
                 </p>
               )}
 
               <div className="flex flex-col gap-2 pt-1 sm:flex-row">
-                <button type="submit" disabled={busy} className="btn btn-primary btn-lg flex-1">
-                  {busy ? "One moment" : authTab === "signup" ? "Create account" : "Sign in"}
+                <button type="submit" disabled={locked} className="btn btn-primary btn-lg flex-1">
+                  {authTab === "signup"
+                    ? (pending === "signup" ? "Creating account..." : "Create account")
+                    : (pending === "signin" ? "Signing in..." : "Sign in")}
                 </button>
-                <button type="button" onClick={onGuest} disabled={busy} className="btn btn-secondary btn-lg flex-1">
-                  Continue as guest
-                </button>
+                {guestButton("btn btn-secondary btn-lg hidden flex-1 lg:inline-flex")}
               </div>
             </form>
           </div>

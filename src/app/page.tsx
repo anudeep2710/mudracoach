@@ -24,15 +24,10 @@ export default function HomePage() {
 
   const [activeTab, setActiveTab] = useState<AppTab>("spotter");
   const [judgeDrawerOpen, setJudgeDrawerOpen] = useState(false);
-  const [languageCode, setLanguageCode] = useState<string>(DEFAULT_LANGUAGE_CODE);
+  const [languageError, setLanguageError] = useState<string | null>(null);
   const [exercise, setExercise] = useState<ExerciseName>("Squat");
 
-  const savedLanguage = user?.preferredLanguage ?? null;
-  useEffect(() => {
-    if (savedLanguage) setLanguageCode(savedLanguage);
-  }, [savedLanguage]);
-
-  const language = getLanguageByCode(languageCode);
+  const language = getLanguageByCode(user?.preferredLanguage ?? DEFAULT_LANGUAGE_CODE);
   const coach = useCoach({ user, language, exercise, updateProfile: auth.updateProfile });
   const { evaluateForm, trackPose } = coach;
 
@@ -54,9 +49,22 @@ export default function HomePage() {
     trackPose(telemetry);
   }, [telemetry, trackPose]);
 
-  const handleLanguageChange = (code: string) => {
-    setLanguageCode(code);
-    if (user) void auth.updateProfile({ preferredLanguage: code });
+  const handleLanguageChange = async (code: string) => {
+    if (!user || auth.busy || code === language.code) return;
+    setLanguageError(null);
+    const result = await auth.updateProfile({ preferredLanguage: code });
+    if (!result.ok) setLanguageError("Could not save your language. Try again.");
+  };
+
+  const { stopCamera } = engine;
+  useEffect(() => {
+    if (activeTab !== "spotter" || !user) stopCamera();
+  }, [activeTab, stopCamera, user]);
+
+  const canCheckForm = engine.source === "demo" || (telemetry.source === "live" && telemetry.tracked);
+
+  const handleDiagnosticsCheck = () => {
+    if (canCheckForm) void evaluateForm({ pose: getSnapshot(), autoSpeak: false });
   };
 
   const handleCheckForm = useCallback(() => {
@@ -69,16 +77,17 @@ export default function HomePage() {
       <div className="flex min-h-dvh items-center justify-center bg-page">
         <div className="flex flex-col items-center gap-3">
           <Mark size={32} />
-          <p className="text-[13px] text-ink-2">Loading MudraCoach</p>
+          <p role="status" className="text-[13px] text-ink-2">Loading MudraCoach…</p>
         </div>
       </div>
     );
   }
 
   // Signed-out OR onboarding pending -> Editorial Auth / Personalization Gate
-  if (!user || !user.onboardingComplete) {
+  if (!user || (!user.isGuest && !user.onboardingComplete)) {
     return (
       <AuthGate
+        key={user?.id ?? "signed-out"}
         user={user}
         busy={auth.busy}
         error={auth.error}
@@ -91,8 +100,10 @@ export default function HomePage() {
     );
   }
 
-  const notice = auth.error ? ({ kind: "error", text: auth.error } as const) : coach.notice;
+  const accountError = languageError ?? auth.error;
+  const notice = accountError ? ({ kind: "error", text: accountError } as const) : coach.notice;
   const dismissNotice = () => {
+    setLanguageError(null);
     auth.clearError();
     coach.clearNotice();
   };
@@ -100,6 +111,7 @@ export default function HomePage() {
   return (
     <>
       <AppShell
+        key={user.id}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         language={language}
@@ -126,6 +138,7 @@ export default function HomePage() {
           <ChartWorkspace
             language={language}
             coach={coach}
+            activePhysioNote={user.activePhysioNote}
             onSyncNoteToProfile={auth.updateProfile}
           />
         )}
@@ -150,7 +163,9 @@ export default function HomePage() {
         products={coach.products}
         health={coach.health}
         isEvaluating={coach.busy.evaluating}
-        onRunPrismCheck={handleCheckForm}
+        canCheckForm={canCheckForm}
+        samplePose={engine.source === "demo"}
+        onRunPrismCheck={handleDiagnosticsCheck}
       />
     </>
   );

@@ -4,6 +4,8 @@ import {
   asMode,
   asNumber,
   asString,
+  assertSameOrigin,
+  assertWriteAllowed,
   handle,
   HttpError,
   parseLimit,
@@ -52,7 +54,9 @@ function parseProbabilities(value: unknown): Record<string, number> {
 //                  actionProbabilities?, latencyMs?, mode? } }
 export async function POST(req: NextRequest) {
   return handle(async () => {
+    assertSameOrigin(req);
     const user = await requireUser(req);
+    assertWriteAllowed(user.id);
     const body = await readJsonBody(req, 16 * 1024);
 
     const exercise = asString(body.exercise, 80);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { isSupportedLanguage } from "@/lib/languages";
+import { DB_WRITE_LIMIT, rateLimit } from "@/lib/rateLimit";
 import {
   COACHING_TONES,
   DIET_PREFERENCES,
@@ -41,8 +42,64 @@ export async function requireUser(req: NextRequest): Promise<UserProfile> {
   return user;
 }
 
-/** Parses a JSON object body with a hard size cap. */
+function firstHeaderValue(value: string | null): string {
+  return (value ?? "").split(",")[0].trim().toLowerCase();
+}
+
+/**
+ * CSRF guard for state-changing requests (POST / PATCH / PUT / DELETE). Throws HttpError(403) when the
+ * request was sent by another site.
+ *
+ * - `Sec-Fetch-Site`, when the browser sends it, must be `same-origin` or `none` (typed URL / bookmark).
+ * - `Origin`, when present, must have the same host as this server (`x-forwarded-host` or `Host`).
+ * - A request with neither header is allowed: browsers always send `Origin` on cross-site mutating
+ *   requests, so only non-browser clients (curl, server tests) arrive without both.
+ */
+export function assertSameOrigin(req: NextRequest): void {
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+
+  const forbidden = () => new HttpError(403, "Cross-site request blocked.");
+
+  const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") throw forbidden();
+
+  const origin = req.headers.get("origin")?.trim();
+  if (!origin) return;
+
+  let originHost = "";
+  try {
+    originHost = new URL(origin).host.toLowerCase(); // "null" and other opaque origins throw here
+  } catch {
+    throw forbidden();
+  }
+  const allowed = [firstHeaderValue(req.headers.get("x-forwarded-host")), firstHeaderValue(req.headers.get("host"))].filter(
+    Boolean
+  );
+  if (!originHost || !allowed.includes(originHost)) throw forbidden();
+}
+
+/** Throws HttpError(429) when this user has made too many database writes recently. */
+export function assertWriteAllowed(userId: string): void {
+  const result = rateLimit(`dbwrite:${userId}`, DB_WRITE_LIMIT);
+  if (!result.allowed) {
+    throw new HttpError(429, "You are saving too quickly. Please wait a few minutes and try again.");
+  }
+}
+
+/**
+ * Parses a JSON object body with a hard size cap.
+ * Also enforces the same-origin rule and `Content-Type: application/json`, so a cross-site
+ * HTML form (which can only send form or text/plain bodies) can never reach a JSON handler.
+ */
 export async function readJsonBody(req: NextRequest, maxBytes = 16 * 1024): Promise<Record<string, unknown>> {
+  assertSameOrigin(req);
+
+  const contentType = (req.headers.get("content-type") ?? "").trim().toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    throw new HttpError(415, "Content-Type must be application/json.");
+  }
+
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > maxBytes) throw new HttpError(413, "Request body is too large.");
 
