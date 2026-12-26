@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { cleanDocumentText } from "@/lib/docCondense";
 import { handle, readJsonBody, requireUser } from "@/lib/http";
 import {
   extractionMessages,
@@ -91,7 +92,9 @@ export async function POST(req: NextRequest) {
     const startedAt = Date.now();
     const user = await requireUser(req);
     const body = await readJsonBody(req, 64 * 1024);
-    const text = typeof body.text === "string" ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
+    // Name, ID, address, phone and date lines are dropped before anything is sent to the model, and the
+    // model's rows are checked against this same cleaned text.
+    const text = typeof body.text === "string" ? cleanDocumentText(body.text.slice(0, MAX_TEXT_CHARS)).trim() : "";
     const lang = getLanguageByCode((typeof body.languageCode === "string" ? body.languageCode.slice(0, 10) : "") || user.preferredLanguage || "hi-IN");
 
     const respond = (mode: "live" | "preview", data: ReportInsights, reason?: string) =>

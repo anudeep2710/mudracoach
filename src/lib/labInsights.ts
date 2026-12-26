@@ -147,13 +147,14 @@ export function statusFromRange(value: string, range: string): LabStatus {
 
 /**
  * Keeps the rows that really are in the report, and gives each a status.
- * A row is kept only when its test name appears in the text and its value stands on that line or
- * one of the next two (some labs print the value under the name).
+ * A row is kept only when its test name appears in the text and its value stands on that line. Only when
+ * the name's line carries no number at all are the next two lines searched (some labs print the value
+ * under the name); otherwise a neighbouring test's value could be taken for this one.
+ * The range must stand in the same few lines, or it is treated as not printed.
  */
 export function verifyRows(parsed: Record<string, unknown> | null, reportText: string): { results: LabResult[]; droppedRows: number } {
   const lines = reportText.split(/\r?\n/).map((l) => l.replace(/\s+/g, " "));
   const lower = lines.map((l) => l.toLowerCase());
-  const whole = squash(reportText);
   const seen = new Set<string>();
   const results: LabResult[] = [];
   let droppedRows = 0;
@@ -165,22 +166,24 @@ export function verifyRows(parsed: Record<string, unknown> | null, reportText: s
       droppedRows++;
       continue;
     }
-    let found = false;
-    for (let i = 0; i < lower.length && !found; i++) {
+    let near = "";
+    for (let i = 0; i < lower.length && !near; i++) {
       if (!lower[i].includes(name)) continue;
       // On the name's own line, look only after the name, so a digit inside the name (B12) is not the value.
       const after = lines[i].slice(lower[i].indexOf(name) + name.length);
-      found = hasNumber(after, bare) || hasNumber(lines[i + 1] ?? "", bare) || hasNumber(lines[i + 2] ?? "", bare);
+      const below = `${lines[i + 1] ?? ""} ${lines[i + 2] ?? ""}`;
+      if (hasNumber(after, bare)) near = `${after} ${below}`;
+      else if (!/\d/.test(after) && (hasNumber(lines[i + 1] ?? "", bare) || hasNumber(lines[i + 2] ?? "", bare))) near = below;
     }
-    if (!found) {
+    if (!near) {
       droppedRows++;
       continue;
     }
     if (seen.has(name)) continue;
     seen.add(name);
 
-    // A range the text does not contain was not read from this report: show none rather than trust it.
-    const range = row.range && whole.includes(squash(row.range)) ? row.range : "";
+    // A range that does not stand beside this result was not read for it: show none rather than trust it.
+    const range = row.range && squash(near).includes(squash(row.range)) ? row.range : "";
     const fromRange = row.value === bare ? statusFromRange(bare, range) : "unknown";
     const fromLab: LabStatus = /^h/i.test(row.flag) ? "high" : /^l/i.test(row.flag) ? "low" : "unknown";
 
@@ -236,6 +239,7 @@ Return ONLY valid JSON with these keys:
 - "askDoctor": up to 4 short questions to raise with a doctor about these results
 
 Rules:
+- Outside the printed range is not always a problem. For some markers a low value (for example LDL, ApoB, triglycerides, CRP) or a high value (for example HDL) is usually favourable: say so plainly, give no advice to "correct" it, and never advise moving a marker in the unfavourable direction.
 - Never name a disease as something the user has. Never recommend medicines, supplements by dose, injections or stopping a treatment.
 - Respect the user's injuries, physio note, diet and age. Prefer Indian home foods that fit their diet.
 - Each suggestion must be specific and doable. Suggest only equipment available where they train. No generic filler.
@@ -276,10 +280,13 @@ export function parseSuggestions(parsed: Record<string, unknown> | null): Pick<R
  * The scan screen's document type defaults to "physio note", so the label alone cannot be relied on.
  */
 export function looksLikeLabReport(text: string): boolean {
-  const resultLike = /\d\s*(-|–|to)\s*\d|[<>]\s*\d|\d\s*(%|[a-zµ]{1,5}\/[a-zµ]{1,5})/i;
+  // A lab unit is a ratio (mg/dL, g/dL, U/L, /cumm) or a percentage. "3 sets of 10-12 reps" has neither.
+  // The unit may sit in its own table cell, so it only has to be on the same line as a number.
+  const labUnit = /\d[^\n]*(%|\b[a-zµ]{1,5}\/[a-zµ]{1,5}\b|\/[a-zµ]{2,5}\b)/i;
+  const training = /\b(reps?|sets?|weeks?|days?|min(ute)?s?|sec(ond)?s?|degrees?|times|hold|rest)\b/i;
   let hits = 0;
   for (const line of text.split(/\r?\n/)) {
-    if (/\p{L}/u.test(line) && resultLike.test(line) && ++hits >= 5) return true;
+    if (/\p{L}/u.test(line) && labUnit.test(line) && !training.test(line) && ++hits >= 5) return true;
   }
   return false;
 }

@@ -12,8 +12,8 @@ interface ReportDashboardProps {
 }
 
 const STATUS: Record<LabResult["status"], { label: string; className: string }> = {
-  low: { label: "Low", className: "text-bad" },
-  high: { label: "High", className: "text-bad" },
+  low: { label: "Low", className: "text-warn" },
+  high: { label: "High", className: "text-warn" },
   normal: { label: "In range", className: "text-ok" },
   unknown: { label: "Range not read", className: "text-ink-3" },
 };
@@ -90,7 +90,7 @@ export default function ReportDashboard({ state, insights, note, languageName }:
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat value={insights.results.length} label="Results checked" />
-        <Stat value={flagged.length} label="Need attention" tone={flagged.length ? "text-bad" : undefined} />
+        <Stat value={flagged.length} label="Outside range" tone={flagged.length ? "text-warn" : undefined} />
         <Stat value={inRange} label="In range" tone="text-ok" />
         <Stat value={unread} label="Range not read" />
       </div>
@@ -99,8 +99,8 @@ export default function ReportDashboard({ state, insights, note, languageName }:
 
       <section className="space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-medium text-ink">
-          <AlertCircle className="text-bad" />
-          Needs attention
+          <AlertCircle className="text-warn" />
+          Outside the printed range
         </h3>
         {flagged.length === 0 ? (
           <p className="text-[13px] text-ink-2">No result that could be checked is outside its printed range.</p>
@@ -161,7 +161,8 @@ export default function ReportDashboard({ state, insights, note, languageName }:
       <p className="well flex items-start gap-2 px-4 py-3 text-[13px] text-ink-2">
         <HeartPulse className="mt-0.5 shrink-0 text-ink-3" />
         <span>
-          Low, High and In range come from the ranges printed on your report. This is general fitness and food
+          Low, High and In range come from the ranges printed on your report. Outside a range is not always a
+          problem. This is general fitness and food
           guidance, not a diagnosis. Discuss your results with your doctor before changing treatment.
         </span>
       </p>
