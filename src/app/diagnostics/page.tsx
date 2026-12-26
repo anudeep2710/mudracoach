@@ -25,7 +25,7 @@ interface AdminDiagnosticsPayload {
     globalNonAdminDailyLimit: number;
   };
   usage: {
-    dateUtc: string;
+    dateIst: string;
     totalUsers: number;
     nonAdminCallsToday: number;
     adminCallsToday: number;
@@ -44,9 +44,10 @@ interface AdminDiagnosticsPayload {
 
 interface ProbeState {
   product: string;
-  mode: string;
+  mode: "running" | "live" | "preview" | "failed";
   latencyMs: number | null;
   detail: string;
+  ranAt: string;
 }
 
 export default function AdminDiagnosticsPage() {
@@ -108,20 +109,32 @@ export default function AdminDiagnosticsPage() {
   };
 
   const runProbe = async (which: "prism" | "chat" | "translate" | "tts") => {
+    const labels = {
+      prism: "Sarvam Prism",
+      chat: "Sarvam 105B",
+      translate: "Mayura Translate",
+      tts: "Bulbul TTS",
+    } as const;
+    const product = labels[which];
+    const nowTime = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const put = (entry: ProbeState) =>
+      setProbes((prev) => [entry, ...prev.filter((p) => p.product !== product)]);
+
     setProbing(which);
+    put({ product, mode: "running", latencyMs: null, detail: "Running live check…", ranAt: nowTime() });
     try {
       if (which === "prism") {
         const r = await api.sarvamPrism({ exercise: "Squat", kneeAngle: 88, backAngle: 61, userNote: "Admin check" });
         if (r.ok) {
-          setProbes((prev) => [
-            {
-              product: "Sarvam Prism",
-              mode: r.mode,
-              latencyMs: r.latencyMs,
-              detail: `Action ${r.data.recommendedAction} · Risk ${Math.round(r.data.injuryRiskProb * 100)}% · Form ${Math.round(r.data.formQualityScore * 100)}%`,
-            },
-            ...prev.filter((p) => p.product !== "Sarvam Prism"),
-          ]);
+          put({
+            product,
+            mode: r.mode,
+            latencyMs: r.latencyMs,
+            detail: `Action ${r.data.recommendedAction} · Risk ${Math.round(r.data.injuryRiskProb * 100)}% · Form ${Math.round(r.data.formQualityScore * 100)}%${r.reason ? ` · ${r.reason}` : ""}`,
+            ranAt: nowTime(),
+          });
+        } else {
+          put({ product, mode: "failed", latencyMs: null, detail: r.error, ranAt: nowTime() });
         }
       } else if (which === "chat") {
         const r = await api.sarvamChat({
@@ -130,15 +143,15 @@ export default function AdminDiagnosticsPage() {
           message: "Give one concise knee-safe squat cue and recovery meal.",
         });
         if (r.ok) {
-          setProbes((prev) => [
-            {
-              product: "Sarvam 105B",
-              mode: r.mode,
-              latencyMs: r.latencyMs,
-              detail: r.data.reply.slice(0, 120),
-            },
-            ...prev.filter((p) => p.product !== "Sarvam 105B"),
-          ]);
+          put({
+            product,
+            mode: r.mode,
+            latencyMs: r.latencyMs,
+            detail: r.reason ? `${r.reason} · ${r.data.reply.slice(0, 100)}` : r.data.reply.slice(0, 120),
+            ranAt: nowTime(),
+          });
+        } else {
+          put({ product, mode: "failed", latencyMs: null, detail: r.error, ranAt: nowTime() });
         }
       } else if (which === "translate") {
         const r = await api.sarvamTranslate({
@@ -147,30 +160,30 @@ export default function AdminDiagnosticsPage() {
           targetLanguageCode: "ta-IN",
         });
         if (r.ok) {
-          setProbes((prev) => [
-            {
-              product: "Mayura Translate",
-              mode: r.mode,
-              latencyMs: r.latencyMs,
-              detail: r.data.translatedText.slice(0, 120),
-            },
-            ...prev.filter((p) => p.product !== "Mayura Translate"),
-          ]);
+          put({
+            product,
+            mode: r.mode,
+            latencyMs: r.latencyMs,
+            detail: r.reason ? `${r.reason} · ${r.data.translatedText.slice(0, 100)}` : r.data.translatedText.slice(0, 120),
+            ranAt: nowTime(),
+          });
+        } else {
+          put({ product, mode: "failed", latencyMs: null, detail: r.error, ranAt: nowTime() });
         }
       } else if (which === "tts") {
         const r = await api.sarvamTts("Kamar seedhi rakho", "hi-IN");
         if (r.ok) {
-          setProbes((prev) => [
-            {
-              product: "Bulbul TTS",
-              mode: r.mode,
-              latencyMs: r.latencyMs,
-              detail: r.data.audioBase64
-                ? `Audio ${r.data.audioBase64.length} chars · ${r.data.model ?? "bulbul"}${r.data.cached ? " (cached)" : ""}`
-                : r.reason || "No audio returned",
-            },
-            ...prev.filter((p) => p.product !== "Bulbul TTS"),
-          ]);
+          put({
+            product,
+            mode: r.mode,
+            latencyMs: r.latencyMs,
+            detail: r.data.audioBase64
+              ? `Audio ${r.data.audioBase64.length} chars · ${r.data.model ?? "bulbul"}${r.data.cached ? " (cached)" : ""}`
+              : r.reason || "No audio returned",
+            ranAt: nowTime(),
+          });
+        } else {
+          put({ product, mode: "failed", latencyMs: null, detail: r.error, ranAt: nowTime() });
         }
       }
       await loadDiagnostics();
@@ -242,13 +255,13 @@ export default function AdminDiagnosticsPage() {
   // Authorized Admin Diagnostics Console
   return (
     <div className="min-h-dvh bg-page text-ink">
-      <header className="sticky top-0 z-20 border-b border-line bg-page/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-4">
+      <header className="sticky top-0 z-20 border-b border-line bg-page/95 pt-[env(safe-area-inset-top)] backdrop-blur-xs">
+        <div className="mx-auto flex min-h-16 max-w-[1280px] flex-wrap items-center justify-between gap-3 px-5 py-2 sm:px-8">
+          <div className="flex items-center gap-3">
             <Wordmark />
             <span className="meta">Admin diagnostics</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => void loadDiagnostics()} className="btn btn-secondary btn-sm">
               <RefreshCw />
               Refresh
@@ -266,9 +279,9 @@ export default function AdminDiagnosticsPage() {
 
       <main className="mx-auto max-w-[1280px] space-y-6 px-5 py-8 sm:px-8">
         <div>
-          <h1 className="page-title">System diagnostics and credit guard</h1>
+          <h1 className="page-title">System health and AI usage</h1>
           <p className="page-sub">
-            Visible only to {data?.adminEmail || user.email} · UTC date {data?.usage.dateUtc ?? "—"}
+            Visible only to {data?.adminEmail || user.email} · IST date {data?.usage.dateIst ?? "—"} (resets at 00:00 IST)
           </p>
         </div>
 
@@ -299,7 +312,7 @@ export default function AdminDiagnosticsPage() {
                 <dd className="figure mt-2 text-[28px] leading-none text-ink">{data.usage.totalUsers}</dd>
               </div>
               <div className="card p-4">
-                <dt className="text-[13px] text-ink-2">Lifetime live AI calls</dt>
+                <dt className="text-[13px] text-ink-2">AI calls, all time</dt>
                 <dd className="figure mt-2 text-[28px] leading-none text-ink">{data.usage.totalCallsLifetime}</dd>
               </div>
             </dl>
@@ -325,16 +338,16 @@ export default function AdminDiagnosticsPage() {
                     <dd className="text-ink">{data.health.sarvamConfigured ? "Configured" : "Not configured"}</dd>
                   </div>
                   <div className="flex items-baseline justify-between py-2">
+                    <dt className="text-ink-2">Burst limit (per user)</dt>
+                    <dd className="figure text-ink">6 calls / 10 min</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between py-2">
                     <dt className="text-ink-2">Per-account daily limit</dt>
                     <dd className="figure text-ink">{data.quotaConfig.userDailyLimit} calls / day</dd>
                   </div>
                   <div className="flex items-baseline justify-between py-2">
                     <dt className="text-ink-2">Per-account lifetime limit</dt>
                     <dd className="figure text-ink">{data.quotaConfig.userLifetimeLimit} calls total</dd>
-                  </div>
-                  <div className="flex items-baseline justify-between py-2">
-                    <dt className="text-ink-2">Guest mode</dt>
-                    <dd className="text-ink">Disabled</dd>
                   </div>
                 </dl>
               </section>
@@ -348,7 +361,14 @@ export default function AdminDiagnosticsPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {(["prism", "chat", "translate", "tts"] as const).map((k) => (
+                  {(
+                    [
+                      ["prism", "Test Prism"],
+                      ["chat", "Test 105B"],
+                      ["translate", "Test Mayura"],
+                      ["tts", "Test Bulbul"],
+                    ] as const
+                  ).map(([k, label]) => (
                     <button
                       key={k}
                       type="button"
@@ -356,7 +376,7 @@ export default function AdminDiagnosticsPage() {
                       onClick={() => void runProbe(k)}
                       className="btn btn-secondary btn-sm"
                     >
-                      {probing === k ? `Testing ${k}…` : `Test ${k}`}
+                      {probing === k ? "Testing…" : label}
                     </button>
                   ))}
                 </div>
@@ -368,12 +388,15 @@ export default function AdminDiagnosticsPage() {
                       <div key={p.product} className="py-3 text-[13px]">
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-2 font-medium text-ink">
-                            <span className="dot" data-tone={p.mode === "live" ? "ok" : "warn"} />
+                            <span
+                              className="dot"
+                              data-tone={p.mode === "live" ? "ok" : p.mode === "failed" ? "bad" : p.mode === "preview" ? "warn" : undefined}
+                            />
                             {p.product}
                           </span>
                           <span className="meta">
-                            {p.mode}
-                            {p.latencyMs !== null ? ` · ${p.latencyMs} ms` : ""}
+                            {p.mode === "live" ? "Live response" : p.mode === "preview" ? "Fallback" : p.mode === "failed" ? "Failed" : "Running"}
+                            {p.latencyMs !== null ? ` · ${p.latencyMs} ms` : ""} · {p.ranAt}
                           </span>
                         </div>
                         <p className="mt-1 pl-4 text-ink-2">{p.detail}</p>
@@ -391,14 +414,14 @@ export default function AdminDiagnosticsPage() {
                 <span className="meta">{data.usage.users.length} accounts shown</span>
               </div>
               <div className="mt-3 overflow-x-auto">
-                <table className="w-full text-left text-[13px]">
+                <table aria-label="Per-account AI usage" className="w-full text-left text-[13px]">
                   <thead className="border-b border-line text-ink-2">
                     <tr>
-                      <th className="py-2 pr-4 font-medium">Account</th>
-                      <th className="py-2 pr-4 font-medium">Role</th>
-                      <th className="py-2 pr-4 text-right font-medium">Today</th>
-                      <th className="py-2 pr-4 text-right font-medium">Lifetime</th>
-                      <th className="py-2 text-right font-medium">Joined</th>
+                      <th scope="col" className="py-2 pr-4 font-medium">Account</th>
+                      <th scope="col" className="py-2 pr-4 font-medium">Role</th>
+                      <th scope="col" className="py-2 pr-4 text-right font-medium">Today</th>
+                      <th scope="col" className="py-2 pr-4 text-right font-medium">Lifetime</th>
+                      <th scope="col" className="py-2 text-right font-medium">Joined</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">

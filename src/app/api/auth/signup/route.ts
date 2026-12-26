@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   createSession,
+  getAdminEmail,
   getCurrentUser,
   getSessionToken,
   hashPassword,
@@ -42,6 +43,9 @@ export async function POST(req: NextRequest) {
     }
     if (password.length > 200) throw new HttpError(400, "Password must be at most 200 characters.");
     if (!fullName) throw new HttpError(400, "Please enter your name (1-80 characters).");
+    if (email === getAdminEmail()) {
+      throw new HttpError(403, "This email address is reserved. Please sign in instead.");
+    }
 
     const repo = getRepository();
     if (await repo.getUserByEmail(email)) throw new HttpError(409, DUPLICATE_EMAIL);

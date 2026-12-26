@@ -51,6 +51,10 @@ const MAX_SUGGESTIONS = 5;
 
 // --- 1. extraction ------------------------------------------------------------
 
+function fenceEscape(text: string): string {
+  return text.replace(/<\//g, "&lt;/");
+}
+
 export function extractionMessages(reportText: string): { system: string; user: string } {
   return {
     system: `You copy test results out of a medical lab report. You do not interpret them.
@@ -71,7 +75,7 @@ Rules:
 - Skip rows without a numeric result, and skip explanatory tables that list categories (such as Desirable / Borderline / High).
 - Do not add a test that is not in the report. If there are no test results, return {"rows":[]}.
 - At most ${MAX_ROWS} rows. No text outside the JSON.`,
-    user: `<report>\n${reportText}\n</report>`,
+    user: `<report>\n${fenceEscape(reportText)}\n</report>`,
   };
 }
 
@@ -115,9 +119,16 @@ function rawRows(parsed: Record<string, unknown> | null): RawRow[] {
 const squash = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Strips Western (4,000 / 150,000) and Indian (1,50,000) thousands commas while preserving other punctuation. */
+function stripThousandsCommas(text: string): string {
+  return text.replace(/\b\d{1,3}(?:,\d{2,3})+\b/g, (m) => m.replace(/,/g, ""));
+}
+
 /** True when `value` stands in `line` as a whole number, not as part of a longer one (13.8 is not in 113.85). */
 function hasNumber(line: string, value: string): boolean {
-  return new RegExp(`(?<![\\d.])${escapeRe(value)}(?![\\d]|\\.\\d)`).test(line);
+  const cleanLine = stripThousandsCommas(line);
+  const cleanVal = stripThousandsCommas(value);
+  return new RegExp(`(?<![\\d.])${escapeRe(cleanVal)}(?![\\d]|\\.\\d)`).test(cleanLine);
 }
 
 const NUMBER = /^\d+(\.\d+)?$/;
@@ -126,18 +137,20 @@ const NUMBER = /^\d+(\.\d+)?$/;
 
 const num = "(\\d+(?:\\.\\d+)?)";
 const BETWEEN = new RegExp(`${num}\\s*(?:-|–|—|to)\\s*${num}`, "gi");
-const BELOW = new RegExp(`(?:<=?|≤|up ?to|less than|below)\\s*${num}`, "gi");
-const ABOVE = new RegExp(`(?:>=?|≥|more than|above|greater than)\\s*${num}`, "gi");
+const BELOW = new RegExp(`(<=|≤|<|up ?to|less than|below)\\s*${num}`, "gi");
+const ABOVE = new RegExp(`(>=|≥|>|more than|above|greater than)\\s*${num}`, "gi");
 /** A range that depends on who the patient is, or lists categories, cannot be applied without guessing. */
 const CONDITIONAL = /\b(male|female|men|women|adult|child|children|years?|yrs?|age|pregnan\w*|trimester|normal|desirable|borderline|optimal|deficien\w*|insufficien\w*|sufficien\w*|high|low|risk)\b/i;
 
 /** Low / high / normal when the printed range is a single plain range; "unknown" otherwise. */
 export function statusFromRange(value: string, range: string): LabStatus {
-  if (!NUMBER.test(value) || !range || CONDITIONAL.test(range)) return "unknown";
-  const v = Number(value);
-  const between = [...range.matchAll(BETWEEN)];
-  const below = [...range.matchAll(BELOW)];
-  const above = [...range.matchAll(ABOVE)];
+  const cleanVal = stripThousandsCommas(value.trim());
+  const cleanRange = stripThousandsCommas(range);
+  if (!NUMBER.test(cleanVal) || !cleanRange || /\d,\d/.test(cleanRange) || CONDITIONAL.test(cleanRange)) return "unknown";
+  const v = Number(cleanVal);
+  const between = [...cleanRange.matchAll(BETWEEN)];
+  const below = [...cleanRange.matchAll(BELOW)];
+  const above = [...cleanRange.matchAll(ABOVE)];
   if (between.length + below.length + above.length !== 1) return "unknown";
   if (between.length === 1) {
     const lo = Number(between[0][1]);
@@ -145,8 +158,16 @@ export function statusFromRange(value: string, range: string): LabStatus {
     if (!(lo < hi)) return "unknown";
     return v < lo ? "low" : v > hi ? "high" : "normal";
   }
-  if (below.length === 1) return v > Number(below[0][1]) ? "high" : "normal";
-  return v < Number(above[0][1]) ? "low" : "normal";
+  if (below.length === 1) {
+    const op = below[0][1].toLowerCase();
+    const limit = Number(below[0][2]);
+    const strict = op === "<" || op === "less than" || op === "below";
+    return (strict ? v >= limit : v > limit) ? "high" : "normal";
+  }
+  const op = above[0][1].toLowerCase();
+  const limit = Number(above[0][2]);
+  const strict = op === ">" || op === "more than" || op === "above" || op === "greater than";
+  return (strict ? v <= limit : v < limit) ? "low" : "normal";
 }
 
 /**
@@ -154,17 +175,18 @@ export function statusFromRange(value: string, range: string): LabStatus {
  * conditional or lists more than one range (the same cases where no status is given).
  */
 export function rangeBounds(range: string): { lo: number | null; hi: number | null } | null {
-  if (!range || CONDITIONAL.test(range)) return null;
-  const between = [...range.matchAll(BETWEEN)];
-  const below = [...range.matchAll(BELOW)];
-  const above = [...range.matchAll(ABOVE)];
+  const cleanRange = stripThousandsCommas(range);
+  if (!cleanRange || /\d,\d/.test(cleanRange) || CONDITIONAL.test(cleanRange)) return null;
+  const between = [...cleanRange.matchAll(BETWEEN)];
+  const below = [...cleanRange.matchAll(BELOW)];
+  const above = [...cleanRange.matchAll(ABOVE)];
   if (between.length + below.length + above.length !== 1) return null;
   if (between.length === 1) {
     const lo = Number(between[0][1]);
     const hi = Number(between[0][2]);
     return lo < hi ? { lo, hi } : null;
   }
-  return below.length === 1 ? { lo: null, hi: Number(below[0][1]) } : { lo: Number(above[0][1]), hi: null };
+  return below.length === 1 ? { lo: null, hi: Number(below[0][2]) } : { lo: Number(above[0][2]), hi: null };
 }
 
 /**
@@ -182,32 +204,80 @@ export function verifyRows(parsed: Record<string, unknown> | null, reportText: s
   let droppedRows = 0;
 
   for (const row of rawRows(parsed)) {
-    const bare = row.value.replace(/^[<>]\s*/, "");
+    const bareRaw = row.value.replace(/^[<>]\s*/, "");
+    const bare = stripThousandsCommas(bareRaw);
     const name = squash(row.test);
     if (name.length < 2 || !/\p{L}/u.test(name) || !NUMBER.test(bare)) {
       droppedRows++;
       continue;
     }
-    let near = "";
-    for (let i = 0; i < lower.length && !near; i++) {
+    let valueLine = "";
+    let rangeScope = "";
+    let matchCount = 0;
+    const distinctLineValues = new Set<string>();
+
+    for (let i = 0; i < lower.length; i++) {
       if (!lower[i].includes(name)) continue;
       // On the name's own line, look only after the name, so a digit inside the name (B12) is not the value.
       const after = lines[i].slice(lower[i].indexOf(name) + name.length);
-      const below = `${lines[i + 1] ?? ""} ${lines[i + 2] ?? ""}`;
-      if (hasNumber(after, bare)) near = `${after} ${below}`;
-      else if (!/\d/.test(after) && (hasNumber(lines[i + 1] ?? "", bare) || hasNumber(lines[i + 2] ?? "", bare))) near = below;
+      const next1 = lines[i + 1] ?? "";
+      const next2 = lines[i + 2] ?? "";
+      // Only treat the following line as a range continuation if it does not look like a new test row
+      // (a line starting with letters followed by a measured value and a unit).
+      const looksLikeNewTestRow = (ln: string) =>
+        /^\s*\p{L}[\p{L}\s().-]{2,}\s+[<>]?\d+(?:\.\d+)?/u.test(ln);
+
+      if (hasNumber(after, bare)) {
+        matchCount++;
+        distinctLineValues.add(bare);
+        valueLine = after;
+        rangeScope = looksLikeNewTestRow(next1) ? after : `${after} ${next1}`;
+      } else if (!/\d/.test(after) && hasNumber(next1, bare)) {
+        matchCount++;
+        distinctLineValues.add(bare);
+        valueLine = next1;
+        rangeScope = looksLikeNewTestRow(next2) ? next1 : `${next1} ${next2}`;
+      } else if (!/\d/.test(after) && !/\d/.test(next1) && hasNumber(next2, bare)) {
+        matchCount++;
+        distinctLineValues.add(bare);
+        valueLine = next2;
+        rangeScope = next2;
+      } else if (/\d/.test(after)) {
+        // Same test name appears on another line with a different number; record for ambiguity check.
+        const firstNum = after.match(/\d+(?:\.\d+)?/);
+        if (firstNum) distinctLineValues.add(firstNum[0]);
+      }
     }
-    if (!near) {
+
+    // Drop rows that do not match, or where the same test name has conflicting measured values in the report.
+    if (!valueLine || matchCount === 0 || distinctLineValues.size > 1) {
       droppedRows++;
       continue;
     }
     if (seen.has(name)) continue;
     seen.add(name);
 
+    // A unit claimed by the model must appear on the matched row (or be empty); otherwise leave it blank.
+    const verifiedUnit = row.unit && squash(valueLine).includes(squash(row.unit)) ? row.unit : "";
+
     // A range that does not stand beside this result was not read for it: show none rather than trust it.
-    const range = row.range && squash(near).includes(squash(row.range)) ? row.range : "";
-    const fromRange = row.value === bare ? statusFromRange(bare, range) : "unknown";
-    const fromLab: LabStatus = /^h/i.test(row.flag) ? "high" : /^l/i.test(row.flag) ? "low" : "unknown";
+    const range = row.range && squash(rangeScope).includes(squash(row.range)) ? row.range : "";
+    const fromRange = row.value.trim() === bareRaw ? statusFromRange(bare, range) : "unknown";
+    // Only trust a lab H/L flag if the SAME value line contains an explicit standalone high/low marker:
+    // - Collapse spaced slashes ("mmol / L" -> "mmol/L")
+    // - Unicode letter lookarounds so units like "µL", "mg/dL", "U/L", "24 h", "H. pylori", or bare "L" unit never false-match
+    const flagLine = valueLine.replace(/\s*\/\s*/g, "/");
+    const hasHighMark =
+      /(?<![/\p{L}\d])(?:high|elevated)(?![/\p{L}.])/iu.test(flagLine) ||
+      /(?<![/\p{L}])H(?![/\p{L}.])/u.test(flagLine) ||
+      flagLine.includes("↑");
+    const unitIsLitre = verifiedUnit.toLowerCase() === "l";
+    const hasLowMark =
+      /(?<![/\p{L}\d])(?:low|deficient)(?![/\p{L}.])/iu.test(flagLine) ||
+      (!unitIsLitre && /(?<![/\p{L}])L(?![/\p{L}.])/u.test(flagLine)) ||
+      flagLine.includes("↓");
+    const fromLab: LabStatus =
+      /^h/i.test(row.flag) && hasHighMark ? "high" : /^l/i.test(row.flag) && hasLowMark ? "low" : "unknown";
 
     let status: LabStatus = "unknown";
     let statusSource: LabResult["statusSource"] = "none";
@@ -220,7 +290,7 @@ export function verifyRows(parsed: Record<string, unknown> | null, reportText: s
       status = fromLab;
       statusSource = "lab";
     }
-    results.push({ test: row.test.slice(0, 80), value: row.value.slice(0, 20), unit: row.unit.slice(0, 20), range: range.slice(0, 80), status, statusSource });
+    results.push({ test: row.test.slice(0, 80), value: row.value.slice(0, 20), unit: verifiedUnit.slice(0, 20), range: range.slice(0, 80), status, statusSource });
     if (results.length >= MAX_ROWS) break;
   }
   return { results, droppedRows };

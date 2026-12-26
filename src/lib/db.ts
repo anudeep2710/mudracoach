@@ -7,6 +7,7 @@ export const REQUIRED_TABLES = [
   "prism_events",
   "document_scans",
   "voice_logs",
+  "ai_usage_daily",
 ] as const;
 
 // Lazy client: nothing here runs at import/build time, so a missing DATABASE_URL never breaks `next build`.
@@ -47,6 +48,27 @@ export async function query<T = Record<string, unknown>>(text: string, params: u
     try {
       const rows = await getSql().query(text, params);
       return rows as unknown as T[];
+    } catch (err) {
+      if (!isTransientDnsError(err) || attempt >= DNS_RETRY_DELAYS_MS.length) throw err;
+      await new Promise((r) => setTimeout(r, DNS_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+/**
+ * Run multiple parameterized statements in a single ReadCommitted Neon HTTP transaction.
+ * Each statement takes a fresh MVCC snapshot after earlier statements (including advisory locks) finish.
+ */
+export async function transaction(
+  statements: { text: string; params?: unknown[] }[]
+): Promise<Record<string, unknown>[][]> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const results = await getSql().transaction(
+        (tx) => statements.map((s) => tx.query(s.text, s.params ?? [])),
+        { isolationLevel: "ReadCommitted" }
+      );
+      return results as unknown as Record<string, unknown>[][];
     } catch (err) {
       if (!isTransientDnsError(err) || attempt >= DNS_RETRY_DELAYS_MS.length) throw err;
       await new Promise((r) => setTimeout(r, DNS_RETRY_DELAYS_MS[attempt]));

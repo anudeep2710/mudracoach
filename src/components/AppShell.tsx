@@ -6,7 +6,7 @@ import { Activity, BookOpen, Check, FileText, Gauge, Languages, UserRound, X } f
 import { Wordmark } from "@/components/Mark";
 import { initialsOf, langTag } from "@/lib/format";
 import { INDIAN_LANGUAGES, type IndianLanguage } from "@/lib/languages";
-import type { UserProfile } from "@/lib/types";
+import type { UserProfile, UserQuota } from "@/lib/types";
 
 export type AppTab = "spotter" | "chart" | "log" | "profile";
 
@@ -16,6 +16,7 @@ interface AppShellProps {
   language: IndianLanguage;
   onLanguageChange: (code: string) => void;
   user: UserProfile;
+  quota: UserQuota | null;
   notice: { kind: "info" | "preview" | "error"; text: string } | null;
   onDismissNotice: () => void;
   children: React.ReactNode;
@@ -79,12 +80,21 @@ export default function AppShell({
   language,
   onLanguageChange,
   user,
+  quota,
   notice,
   onDismissNotice,
   children,
 }: AppShellProps) {
   const [langModalOpen, setLangModalOpen] = useState(false);
   const isAdmin = Boolean(user.isAdmin);
+  const aiCallsLeft = quota
+    ? Math.max(
+        0,
+        quota.limitLifetime !== null
+          ? Math.min(quota.limitToday - quota.usedToday, quota.limitLifetime - quota.usedLifetime)
+          : quota.limitToday - quota.usedToday
+      )
+    : null;
 
   // A confirmation clears itself after a few seconds; an error stays until it is dismissed.
   useEffect(() => {
@@ -120,6 +130,19 @@ export default function AppShell({
         </nav>
 
         <div className="mt-auto flex flex-col gap-0.5">
+          {aiCallsLeft !== null && (
+            <button
+              type="button"
+              onClick={() => onTabChange("profile")}
+              className="nav-row"
+              title={`Resets at ${quota?.resetsAt ?? "00:00 IST"} · Rep counting and on-device cues are always free`}
+            >
+              <span className="dot shrink-0" data-tone={aiCallsLeft <= 3 ? "warn" : "ok"} />
+              <span className="min-w-0 flex-1 truncate">AI calls</span>
+              <span className="meta">{aiCallsLeft} left</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setLangModalOpen(true)}
@@ -161,6 +184,17 @@ export default function AppShell({
         <Wordmark onClick={() => onTabChange("spotter")} />
 
         <div className="flex items-center gap-2">
+          {aiCallsLeft !== null && (
+            <button
+              type="button"
+              onClick={() => onTabChange("profile")}
+              className="btn btn-secondary btn-sm"
+              aria-label={`${aiCallsLeft} AI calls left`}
+            >
+              <span className="dot" data-tone={aiCallsLeft <= 3 ? "warn" : "ok"} />
+              <span>AI {aiCallsLeft}</span>
+            </button>
+          )}
           <button type="button" onClick={() => setLangModalOpen(true)} className="btn btn-secondary btn-sm">
             <Languages className="text-ink-3" />
             <span lang={langTag(language.code)}>{language.nativeName}</span>
@@ -172,7 +206,7 @@ export default function AppShell({
               aria-label="Admin diagnostics"
             >
               <Gauge className="text-ink-3" />
-              <span>Admin</span>
+              <span className="sr-only sm:not-sr-only">Admin</span>
             </Link>
           )}
         </div>

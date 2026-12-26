@@ -1,41 +1,58 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Mic, Play, RefreshCw, Square, Volume2 } from "lucide-react";
+import { Camera, Mic, Play, RefreshCw, Square, Volume2, Wind } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
+import TodayPanel from "@/components/TodayPanel";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
+import * as api from "@/lib/api";
 import { langTag, lowerList, sentenceCase } from "@/lib/format";
 import type { IndianLanguage } from "@/lib/languages";
+import type { OutdoorNow } from "@/lib/outdoor";
 import { EXERCISES, type ExerciseName } from "@/lib/pose/rules";
-import type { UserProfile } from "@/lib/types";
+import type { DocumentScan, UserProfile, UserQuota } from "@/lib/types";
 
 interface SpotterWorkspaceProps {
   user: UserProfile;
+  quota: UserQuota | null;
   language: IndianLanguage;
   exercise: ExerciseName;
   onExerciseChange: (ex: ExerciseName) => void;
   engine: UsePoseEngineResult;
   coach: UseCoachResult;
   onCheckForm: () => void;
+  /** Opens a saved scan on the Scan tab. */
+  onOpenScan: (scan: DocumentScan) => void;
 }
 
 export default function SpotterWorkspace({
   user,
+  quota,
   language,
   exercise,
   onExerciseChange,
   engine,
   coach,
   onCheckForm,
+  onOpenScan,
 }: SpotterWorkspaceProps) {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  const [outdoor, setOutdoor] = useState<OutdoorNow | null>(null);
+  const [outdoorBusy, setOutdoorBusy] = useState(false);
+  const [outdoorError, setOutdoorError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const shouldSubmitRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      shouldSubmitRef.current = false;
+      chunksRef.current = [];
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         try {
           recorderRef.current.stop();
@@ -65,8 +82,22 @@ export default function SpotterWorkspace({
     { label: telemetry.secondaryMetricLabel, value: telemetry.secondaryMetricValue },
   ].filter((m): m is { label: string; value: number } => Boolean(m.label) && m.value !== null);
 
+  const discardRecording = () => {
+    shouldSubmitRef.current = false;
+    chunksRef.current = [];
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      try {
+        recorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    setRecording(false);
+  };
+
   const toggleVoiceCommand = async () => {
     if (recording) {
+      shouldSubmitRef.current = true;
       recorderRef.current?.stop();
       setRecording(false);
       return;
@@ -75,9 +106,14 @@ export default function SpotterWorkspace({
     setMicError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
+      shouldSubmitRef.current = false;
 
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -85,16 +121,21 @@ export default function SpotterWorkspace({
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+        const submit = shouldSubmitRef.current && mountedRef.current;
+        shouldSubmitRef.current = false;
         const mime = recorder.mimeType || "audio/webm";
         const blob = new Blob(chunksRef.current, { type: mime });
-        if (blob.size > 0) void coach.sendVoiceCommand(blob);
+        chunksRef.current = [];
+        if (submit && blob.size > 0) void coach.sendVoiceCommand(blob);
       };
 
       recorderRef.current = recorder;
       recorder.start();
       setRecording(true);
     } catch {
-      setMicError("Mic access is off. Try an example below or allow microphone access in your browser.");
+      if (mountedRef.current) {
+        setMicError("Mic access is off. Try an example below or allow microphone access in your browser.");
+      }
     }
   };
 
@@ -112,6 +153,42 @@ export default function SpotterWorkspace({
     }, 120);
   };
 
+  const checkOutdoorConditions = () => {
+    if (outdoorBusy) return;
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      setOutdoorError("Location is not available in this browser.");
+      return;
+    }
+    setOutdoorBusy(true);
+    setOutdoorError(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const res = await api.getOutdoorNow(pos.coords.latitude, pos.coords.longitude);
+          if (!mountedRef.current) return;
+          if (res.ok && res.data.outdoor) {
+            setOutdoor(res.data.outdoor);
+          } else {
+            setOutdoorError("Could not get air and heat conditions just now.");
+          }
+        } finally {
+          if (mountedRef.current) setOutdoorBusy(false);
+        }
+      },
+      () => {
+        if (!mountedRef.current) return;
+        setOutdoorBusy(false);
+        setOutdoorError("Location is off. Allow it in your browser to check air and heat.");
+      },
+      { enableHighAccuracy: false, timeout: 6000, maximumAge: 600000 }
+    );
+  };
+
+  const handleSaveSet = async () => {
+    const ok = await coach.saveSession();
+    if (ok) engine.resetCounter();
+  };
+
   const context = [
     `Cues in ${language.name}`,
     user.injuryFlags.length > 0 ? `Focus area: ${lowerList(user.injuryFlags)}` : null,
@@ -121,6 +198,15 @@ export default function SpotterWorkspace({
   const replyAlreadyInLang =
     coach.coach?.mode === "live" && coach.coach.languageCode === language.code;
 
+  const aiCallsLeft = quota
+    ? Math.max(
+        0,
+        quota.limitLifetime !== null
+          ? Math.min(quota.limitToday - quota.usedToday, quota.limitLifetime - quota.usedLifetime)
+          : quota.limitToday - quota.usedToday
+      )
+    : null;
+
   const cueText =
     coach.voiceCue?.text ||
     (telemetry.tracked && telemetry.formHint
@@ -129,6 +215,8 @@ export default function SpotterWorkspace({
 
   return (
     <div className="space-y-6">
+      <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />
+
       {/* Title names the context: the exercise being spotted */}
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div>
@@ -148,6 +236,49 @@ export default function SpotterWorkspace({
         </div>
       </div>
 
+      {user.workoutSetting === "outdoor_park" && (
+        <section className="card flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          {outdoor ? (
+            <div className="min-w-0 space-y-0.5 text-[13px]">
+              <div className="flex flex-wrap items-center gap-2 font-medium text-ink">
+                <span
+                  className="dot"
+                  data-tone={outdoor.level === "good" ? "ok" : outdoor.level === "avoid" ? "bad" : "warn"}
+                />
+                <span>
+                  {outdoor.level === "good" ? "Good" : outdoor.level === "avoid" ? "Stay in" : "Take care"}
+                </span>
+                <span className="font-normal text-ink-2">
+                  · Air {outdoor.aqi} ({outdoor.airLabel}) · Feels like {outdoor.feelsLikeC}°C ·{" "}
+                  <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    Weather data by Open-Meteo.com
+                  </a>
+                </span>
+              </div>
+              <p className="text-ink-2">{outdoor.hint}</p>
+            </div>
+          ) : (
+            <div className="min-w-0 text-[13px]">
+              <div className="flex items-center gap-2 font-medium text-ink">
+                <Wind className="size-4 text-ink-3" />
+                <span>Training outside? Check air and heat near you</span>
+              </div>
+              <p className="mt-0.5 text-ink-3">
+                {outdoorError || "Uses your rough location, rounded to about 11 km. Not saved."}
+              </p>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={checkOutdoorConditions}
+            disabled={outdoorBusy}
+            className="btn btn-secondary btn-sm shrink-0 self-start sm:self-center"
+          >
+            {outdoorBusy ? "Checking…" : outdoor ? "Refresh" : "Check now"}
+          </button>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
         {/* The stage: the one rich moment on this screen */}
         <div className="space-y-4 xl:col-span-8">
@@ -158,7 +289,15 @@ export default function SpotterWorkspace({
             <div className="pointer-events-none absolute left-3 right-3 top-3 flex items-start justify-between gap-2">
               <div className="flex flex-wrap items-stretch gap-2">
                 <div className="flex h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 text-[13px] text-stage-ink-2">
-                  <span>{engine.source === "demo" ? "Demo · sample reps" : "Live camera"}</span>
+                  <span>
+                    {engine.source === "demo" ? (
+                      <>
+                        Demo<span className="hidden sm:inline"> · sample reps</span>
+                      </>
+                    ) : (
+                      "Live camera"
+                    )}
+                  </span>
                   <span className="figure text-sm text-stage-ink">
                     {isDesk ? `${telemetry.holdSeconds}s` : telemetry.reps}
                   </span>
@@ -166,7 +305,7 @@ export default function SpotterWorkspace({
 
                 <div className="flex min-h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 py-1 text-[13px] text-stage-ink">
                   <span className="dot" data-tone={status.tone} />
-                  <span className="max-w-48 sm:max-w-80">{status.label}</span>
+                  <span className="max-w-44 truncate sm:max-w-80 sm:whitespace-normal">{status.label}</span>
                 </div>
               </div>
 
@@ -183,9 +322,14 @@ export default function SpotterWorkspace({
                   </button>
                 )}
                 {engine.camera === "off" ? (
-                  <button type="button" onClick={() => void engine.startCamera()} className="btn btn-stage btn-sm">
+                  <button
+                    type="button"
+                    onClick={() => void engine.startCamera()}
+                    className="btn btn-stage btn-sm"
+                    aria-label="Start camera"
+                  >
                     <Camera />
-                    <span>Start camera</span>
+                    <span className="sr-only sm:not-sr-only">Start camera</span>
                   </button>
                 ) : (
                   <button type="button" onClick={engine.stopCamera} className="btn btn-stage btn-sm">
@@ -195,17 +339,14 @@ export default function SpotterWorkspace({
               </div>
             </div>
 
-            {/* Spoken cue */}
-            <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-3 rounded-lg border border-stage-line bg-stage-raised px-3 py-2">
+            {/* Spoken cue overlay on sm+ */}
+            <div className="absolute bottom-2 left-2 right-2 hidden items-center justify-between gap-3 rounded-lg border border-stage-line bg-stage-raised px-3 py-2 sm:flex">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs text-stage-ink-2">
                   <Volume2 />
                   <span>
                     Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
                   </span>
-                  {coach.voiceCue?.latencyMs !== null && coach.voiceCue?.latencyMs !== undefined && (
-                    <span className="figure font-normal">{coach.voiceCue.latencyMs} ms</span>
-                  )}
                 </div>
                 <p
                   lang={coach.voiceCue?.text ? nativeLang : undefined}
@@ -224,6 +365,30 @@ export default function SpotterWorkspace({
                 Replay
               </button>
             </div>
+          </div>
+
+          {/* Mobile spoken cue sits cleanly below the stage so 44 px buttons never cover the skeleton */}
+          <div className="card flex items-center justify-between gap-3 px-4 py-3 sm:hidden">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-ink-3">
+                <Volume2 className="size-3.5" />
+                <span>
+                  Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
+                </span>
+              </div>
+              <p lang={coach.voiceCue?.text ? nativeLang : undefined} className="native mt-1 text-sm text-ink">
+                {cueText}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void coach.replayCue()}
+              disabled={!coach.voiceCue}
+              className="btn btn-secondary btn-sm shrink-0"
+            >
+              <Play />
+              Replay
+            </button>
           </div>
 
           {engine.cameraError && (
@@ -278,6 +443,13 @@ export default function SpotterWorkspace({
               </button>
             </div>
           </div>
+          <p className="text-xs text-ink-3">
+            {aiCallsLeft === 0
+              ? `No AI calls left right now (resets at ${quota?.resetsAt ?? "00:00 IST"}). On-device rep counting and cues still work.`
+              : aiCallsLeft !== null && aiCallsLeft <= 3
+              ? `Form check uses up to 3 AI calls · ${aiCallsLeft} left right now.`
+              : "Form check uses up to 3 AI calls. On-device rep counting and drift cues are always free."}
+          </p>
         </div>
 
         {/* Coaching rail */}
@@ -303,6 +475,11 @@ export default function SpotterWorkspace({
                 <p className="text-[13px] text-ink-2">
                   Say where it hurts or ask for an easier swap, in {language.name} or Hinglish
                 </p>
+                {recording && (
+                  <button type="button" onClick={discardRecording} className="btn btn-ghost btn-sm mt-2 -ml-2">
+                    Discard recording
+                  </button>
+                )}
               </div>
             </div>
 
@@ -331,15 +508,11 @@ export default function SpotterWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  void coach.quickCoachPrompt(
-                    `I just finished 3 sets of ${exercise}. Give me a quick recovery cue and Indian protein meal matching my diet.`
-                  )
-                }
+                onClick={() => void coach.quickCoachPrompt(`Finished 3 sets of ${exercise}. What should I eat?`)}
                 disabled={coach.busy.evaluating}
                 className="btn btn-secondary h-auto w-full justify-start whitespace-normal px-3 py-2 text-left text-[13px] font-normal"
               >
-                &ldquo;Finished 3 sets, suggest a joint-safe recovery meal&rdquo;
+                &ldquo;Finished 3 sets. What should I eat?&rdquo;
               </button>
             </div>
           </section>
@@ -355,7 +528,7 @@ export default function SpotterWorkspace({
               >
                 <Volume2 className="text-ink-3" />
                 {coach.busy.translating ? (
-                  "Working"
+                  "Translating"
                 ) : replyAlreadyInLang ? (
                   <span>Play reply</span>
                 ) : (
@@ -374,11 +547,13 @@ export default function SpotterWorkspace({
 
                 <dl className="divide-y divide-line border-y border-line text-[13px]">
                   <div className="flex items-baseline justify-between gap-4 py-2">
-                    <dt className="shrink-0 text-ink-2">Active exercise</dt>
+                    <dt className="shrink-0 text-ink-2">
+                      {coach.coach.swappedExercise && coach.coach.swappedExercise !== exercise ? "Suggested swap" : "Exercise"}
+                    </dt>
                     <dd className="text-right font-medium text-ink">{coach.coach.swappedExercise || exercise}</dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-4 py-2">
-                    <dt className="shrink-0 text-ink-2">Recovery fuel</dt>
+                    <dt className="shrink-0 text-ink-2">After training, eat</dt>
                     <dd className="text-right font-medium text-ink">{coach.coach.indianNutritionSwap}</dd>
                   </div>
                 </dl>
@@ -394,7 +569,7 @@ export default function SpotterWorkspace({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => void coach.saveSession()}
+                  onClick={() => void handleSaveSet()}
                   disabled={coach.busy.saving}
                   className="btn btn-secondary btn-lg flex-1"
                 >

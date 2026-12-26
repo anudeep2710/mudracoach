@@ -118,8 +118,12 @@ const BOILERPLATE: RegExp[] = [
   /\b(authori[sz]ed signatory|signature|verified by|checked by|approved by|lab(oratory)? (director|in[- ]?charge)|consultant patholog|pathologist)\b/i,
   /\b(bar ?code|qr code|scan (the|this) (qr|code))\b/i,
   // Who and when: identifiers and timestamps are not coaching input, and are better left out of an AI prompt.
-  /^\s*(patient|pt\.?)\s*(name|id|no\.?)\b/i,
-  /^\s*(name|address|mobile|phone|tel|contact|email)\s*[:\-]/i,
+  /\b(patient|pt\.?)\s*(name|id|no\.?)\b/i,
+  /^\s*(name|address|mobile|phone|tel|contact|email|dob|date of birth|age\s*\/?\s*(sex|gender)|gender|sex)\s*[:\-]/i,
+  /^\s*(mr|mrs|ms|miss|shri|smt)\.?\s+[a-z]/i,
+  /(?:\+91[\s-]?)?[6-9]\d{9}\b/,
+  /\b\d{4}[\s-]\d{4}[\s-]\d{4}\b/, // Aadhaar / ABHA-style 12-digit identifier
+  /\b(abha|aadhaar|aadhar)\b/i,
   /\b(lab|sample|specimen|visit|bill|invoice|registration|reg\.?|uhid|mrn|barcode|accession|order)\s*(id|no\.?|number|#)\s*[:\-]/i,
   /\b(collected|received|reported|registered|printed|generated|released)\s*(on|at|date|time)?\s*[:\-]/i,
   /\b(referred|ref\.?)\s*(by|doctor|dr\.?)\b/i,
@@ -170,11 +174,20 @@ function priority(line: string): 0 | 1 | 2 {
   return measured ? 1 : 2;
 }
 
+function scrubPiiCells(line: string): string {
+  if (!line.includes(" | ")) return line;
+  const kept = line
+    .split(" | ")
+    .map((cell) => cell.trim())
+    .filter((cell) => cell && !BOILERPLATE.some((pattern) => pattern.test(cell)));
+  return kept.join(" | ");
+}
+
 function cleanLines(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const line = plainLine(raw);
+    const line = scrubPiiCells(plainLine(raw));
     if (!line || isBoilerplate(line)) continue;
     // Letterhead and column headings repeat on every page: keep the first copy only.
     const key = line.toLowerCase();

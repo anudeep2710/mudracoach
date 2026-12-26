@@ -3,6 +3,7 @@ import { assertSameOrigin, handle, requireUser } from "@/lib/http";
 import { isSupportedLanguage } from "@/lib/languages";
 import {
   badRequest,
+  hasValidAudioMagic,
   liveGate,
   sarvamFetch,
   sarvamHeaders,
@@ -47,6 +48,10 @@ export async function POST(req: NextRequest) {
     const audio = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
     if (!audio) return badRequest("No audio clip uploaded for Dictate.");
     if (audio.size > MAX_AUDIO_BYTES) return badRequest("Audio clip is too large. Please keep it under 4 MB.", 413);
+    const magic = new Uint8Array(await audio.slice(0, 16).arrayBuffer());
+    if (!hasValidAudioMagic(magic)) {
+      return badRequest("Unsupported audio format. Record a WebM, WAV, OGG, MP3, MP4, or FLAC clip.");
+    }
 
     const langEntry = formData.get("language_code");
     const languageCode = typeof langEntry === "string" && isSupportedLanguage(langEntry) ? langEntry : null;

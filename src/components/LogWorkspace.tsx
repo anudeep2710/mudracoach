@@ -15,12 +15,21 @@ interface LogWorkspaceProps {
 export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: "log" | "session"; id: string } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const shouldSubmitRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      shouldSubmitRef.current = false;
+      chunksRef.current = [];
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         try {
           recorderRef.current.stop();
@@ -33,8 +42,22 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
     };
   }, []);
 
+  const discardRecording = () => {
+    shouldSubmitRef.current = false;
+    chunksRef.current = [];
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      try {
+        recorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    setRecording(false);
+  };
+
   const toggleDictate = async () => {
     if (recording) {
+      shouldSubmitRef.current = true;
       recorderRef.current?.stop();
       setRecording(false);
       return;
@@ -43,9 +66,14 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
     setMicError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
+      shouldSubmitRef.current = false;
 
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -53,27 +81,54 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+        const submit = shouldSubmitRef.current && mountedRef.current;
+        shouldSubmitRef.current = false;
         const mime = recorder.mimeType || "audio/webm";
         const blob = new Blob(chunksRef.current, { type: mime });
-        if (blob.size > 0) void coach.dictateLog(blob);
+        chunksRef.current = [];
+        if (submit && blob.size > 0) void coach.dictateLog(blob);
       };
 
       recorderRef.current = recorder;
       recorder.start();
       setRecording(true);
     } catch {
-      setMicError("Mic access is off. Allow microphone access in your browser to record a voice note.");
+      if (mountedRef.current) {
+        setMicError("Mic access is off. Allow microphone access in your browser to record a voice note.");
+      }
     }
   };
 
   const handleDeleteLog = async (id: string) => {
-    const res = await api.deleteLog(id);
-    if (res.ok) await coach.loadHistory();
+    setDeletingId(id);
+    setDeleteError(null);
+    try {
+      const res = await api.deleteLog(id);
+      if (res.ok) {
+        setConfirmDelete(null);
+        await coach.loadHistory();
+      } else {
+        setDeleteError("Could not delete this note. Try again.");
+      }
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const handleDeleteSession = async (id: string) => {
-    const res = await api.deleteSession(id);
-    if (res.ok) await coach.loadHistory();
+    setDeletingId(id);
+    setDeleteError(null);
+    try {
+      const res = await api.deleteSession(id);
+      if (res.ok) {
+        setConfirmDelete(null);
+        await coach.loadHistory();
+      } else {
+        setDeleteError("Could not delete this set. Try again.");
+      }
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const totalReps = coach.stats?.totalReps ?? 0;
@@ -89,9 +144,9 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="page-title">Set log and voice journal</h1>
+        <h1 className="page-title">Training log</h1>
         <p className="page-sub">
-          Dictate your sets, soreness or post-workout meals hands-free in {language.name} or Hinglish
+          Record how the session went, in {language.name} or Hinglish
         </p>
       </div>
 
@@ -110,26 +165,37 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
           <div>
             <h2 className="section-title">Record a note</h2>
             <p className="text-[13px] text-ink-2">
-              Talk through your sets, soreness or post-workout meals. Sarvam Dictate cleans up fillers and saves to your
-              private history.
+              Talk through your sets, soreness or post-workout meals. We tidy the transcript and save it to your log.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleDictate}
-            disabled={coach.busy.dictating}
-            data-live={recording}
-            className="btn btn-primary btn-lg w-full shrink-0 sm:w-auto"
-          >
-            {recording ? <Square /> : <Mic />}
-            <span>{recording ? "Stop and save note" : coach.busy.dictating ? "Cleaning speech" : "Record a note"}</span>
-            {recording && <span className="dot" data-live="true" />}
-          </button>
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+            <button
+              type="button"
+              onClick={toggleDictate}
+              disabled={coach.busy.dictating}
+              data-live={recording}
+              className="btn btn-primary btn-lg flex-1 shrink-0 sm:flex-none"
+            >
+              {recording ? <Square /> : <Mic />}
+              <span>{recording ? "Stop and save note" : coach.busy.dictating ? "Transcribing note" : "Record a note"}</span>
+              {recording && <span className="dot" data-live="true" />}
+            </button>
+            {recording && (
+              <button type="button" onClick={discardRecording} className="btn btn-secondary btn-lg">
+                Discard
+              </button>
+            )}
+          </div>
         </div>
         {micError && (
           <p role="alert" className="text-[13px] text-ink-2">
             {micError}
+          </p>
+        )}
+        {deleteError && (
+          <p role="alert" className="text-[13px] text-bad">
+            {deleteError}
           </p>
         )}
       </section>
@@ -142,7 +208,7 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
           </div>
           {coach.logs.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-3">
-              No voice entries yet. Use Dictate above to log sets, soreness or recovery meals.
+              No voice entries yet. Tap Record a note above to log sets, soreness or recovery meals.
             </p>
           ) : (
             <div className="mt-2 divide-y divide-line">
@@ -155,15 +221,36 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
                     </div>
                   </div>
                   {entry.saved && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteLog(entry.id)}
-                      className="btn btn-ghost btn-sm btn-square shrink-0"
-                      title="Delete entry"
-                      aria-label="Delete entry"
-                    >
-                      <Trash2 />
-                    </button>
+                    confirmDelete?.kind === "log" && confirmDelete.id === entry.id ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteLog(entry.id)}
+                          disabled={deletingId === entry.id}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {deletingId === entry.id ? "Deleting…" : "Delete"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(null)}
+                          disabled={deletingId === entry.id}
+                          className="btn btn-ghost btn-sm"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete({ kind: "log", id: entry.id })}
+                        className="btn btn-ghost btn-sm btn-square shrink-0"
+                        title="Delete entry"
+                        aria-label="Delete entry"
+                      >
+                        <Trash2 />
+                      </button>
+                    )
                   )}
                 </div>
               ))}
@@ -178,7 +265,7 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
           </div>
           {coach.sessions.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-3">
-              Complete a live set on the Spotter tab and choose Finish and log set to track it here.
+              Open Spotter, start the camera, then tap Save set to track it here.
             </p>
           ) : (
             <div className="mt-2 divide-y divide-line">
@@ -195,15 +282,36 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
                       {formatWhen(s.createdAt)}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteSession(s.id)}
-                    className="btn btn-ghost btn-sm btn-square shrink-0"
-                    title="Delete set"
-                    aria-label="Delete set"
-                  >
-                    <Trash2 />
-                  </button>
+                  {confirmDelete?.kind === "session" && confirmDelete.id === s.id ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSession(s.id)}
+                        disabled={deletingId === s.id}
+                        className="btn btn-primary btn-sm"
+                      >
+                        {deletingId === s.id ? "Deleting…" : "Delete"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(null)}
+                        disabled={deletingId === s.id}
+                        className="btn btn-ghost btn-sm"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete({ kind: "session", id: s.id })}
+                      className="btn btn-ghost btn-sm btn-square shrink-0"
+                      title="Delete set"
+                      aria-label="Delete set"
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

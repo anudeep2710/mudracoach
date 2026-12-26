@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
-import type { ProfilePatch, UserProfile } from "@/lib/types";
+import type { ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
 
 export type AuthActionResult = { ok: true; user: UserProfile } | { ok: false; error: string };
 
 export interface UseAuthResult {
-  /** The signed-in user (guest or real account), or null when signed out. */
+  /** The signed-in user, or null when signed out. */
   user: UserProfile | null;
+  /** Current account AI call allowance (null when signed out or unavailable). */
+  quota: UserQuota | null;
+  /** True when the last quota lookup failed while signed in. */
+  quotaUnavailable: boolean;
   /** True until the first /api/auth/me check has finished. */
   loading: boolean;
-  /** True while a sign-up / sign-in / guest / sign-out / profile request is in flight. */
+  /** True while a sign-up / sign-in / sign-out / profile request is in flight. */
   busy: boolean;
   /** The last auth or profile error, in plain words. Cleared when the next action starts. */
   error: string | null;
@@ -19,16 +23,19 @@ export interface UseAuthResult {
   sessionExpired: boolean;
   signUp: (input: api.SignUpInput) => Promise<AuthActionResult>;
   signIn: (input: api.SignInInput) => Promise<AuthActionResult>;
-  continueAsGuest: () => Promise<AuthActionResult>;
   signOut: () => Promise<void>;
   updateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
-  /** Re-reads the session from the server. */
+  /** Re-reads the session and quota from the server. */
   refresh: () => Promise<void>;
+  /** Lightweight quota-only refresh after metered AI calls (discards stale responses). */
+  refreshQuota: () => Promise<void>;
   clearError: () => void;
 }
 
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [quota, setQuota] = useState<UserQuota | null>(null);
+  const [quotaUnavailable, setQuotaUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +44,9 @@ export function useAuth(): UseAuthResult {
   const mountedRef = useRef(true);
   // Each request gets a number; only the newest one may write state (avoids a slow /me overwriting a sign-in).
   const requestRef = useRef(0);
+  const quotaReqRef = useRef(0);
+  const userIdRef = useRef<string | null>(null);
+  userIdRef.current = user?.id ?? null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -51,11 +61,29 @@ export function useAuth(): UseAuthResult {
     if (!mountedRef.current || id !== requestRef.current) return;
     if (res.ok) {
       setUser(res.data.user);
+      setQuota(res.data.quota);
+      setQuotaUnavailable(Boolean(res.data.user && !res.data.quota));
     } else {
       // Signed-out is `{ user: null }` with HTTP 200, so a failure here is a real server/network problem.
       setError(res.error);
     }
     setLoading(false);
+  }, []);
+
+  const refreshQuota = useCallback(async () => {
+    const forUser = userIdRef.current;
+    if (!forUser) return;
+    const reqId = ++quotaReqRef.current;
+    const authGen = requestRef.current;
+    const res = await api.getMe();
+    if (!mountedRef.current || reqId !== quotaReqRef.current || authGen !== requestRef.current) return;
+    if (userIdRef.current !== forUser) return;
+    if (res.ok && res.data.user?.id === forUser) {
+      setQuota(res.data.quota);
+      setQuotaUnavailable(!res.data.quota);
+    } else if (!res.ok) {
+      setQuotaUnavailable(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -77,6 +105,7 @@ export function useAuth(): UseAuthResult {
       expiredRef.current = true;
       ++requestRef.current;
       setUser(null);
+      setQuota(null);
       setBusy(false);
       setSessionExpired(true);
       setError("Your session has expired. Please sign in again.");
@@ -100,6 +129,17 @@ export function useAuth(): UseAuthResult {
       if (id === requestRef.current) {
         setUser(res.data.user);
         setSessionExpired(false);
+        const targetId = res.data.user.id;
+        const qId = ++quotaReqRef.current;
+        void api.getMe().then((me) => {
+          if (!mountedRef.current || id !== requestRef.current || qId !== quotaReqRef.current) return;
+          if (me.ok && me.data.user?.id === targetId) {
+            setQuota(me.data.quota);
+            setQuotaUnavailable(!me.data.quota);
+          } else if (!me.ok) {
+            setQuotaUnavailable(true);
+          }
+        });
       }
       return { ok: true, user: res.data.user };
     },
@@ -108,7 +148,6 @@ export function useAuth(): UseAuthResult {
 
   const signUp = useCallback((input: api.SignUpInput) => run(() => api.signUp(input)), [run]);
   const signIn = useCallback((input: api.SignInInput) => run(() => api.signIn(input)), [run]);
-  const continueAsGuest = useCallback(() => run(() => api.continueAsGuest()), [run]);
   const updateProfile = useCallback((patch: ProfilePatch) => run(() => api.updateProfile(patch)), [run]);
 
   const signOut = useCallback(async () => {
@@ -120,7 +159,10 @@ export function useAuth(): UseAuthResult {
     setBusy(false);
     setLoading(false);
     if (res.ok) {
+      ++quotaReqRef.current;
       setUser(null);
+      setQuota(null);
+      setQuotaUnavailable(false);
       setSessionExpired(false);
     } else {
       // The cookie may still be set, so the user is not shown as signed out when they might not be.
@@ -133,5 +175,20 @@ export function useAuth(): UseAuthResult {
     setSessionExpired(false);
   }, []);
 
-  return { user, loading, busy, error, sessionExpired, signUp, signIn, continueAsGuest, signOut, updateProfile, refresh, clearError };
+  return {
+    user,
+    quota,
+    quotaUnavailable,
+    loading,
+    busy,
+    error,
+    sessionExpired,
+    signUp,
+    signIn,
+    signOut,
+    updateProfile,
+    refresh,
+    refreshQuota,
+    clearError,
+  };
 }

@@ -25,7 +25,7 @@ interface ChatData {
 }
 
 function clip(value: unknown, max: number): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+  return typeof value === "string" ? value.trim().slice(0, max).replace(/<\//g, "&lt;/") : "";
 }
 
 const DIET_LABELS: Record<string, string> = {
@@ -49,8 +49,9 @@ function profileBlock(user: UserProfile | null): string {
   if (!user) {
     return "Athlete profile: not signed in. No injuries, physio note or diet are known, so ask before assuming and keep advice conservative.";
   }
-  const injuries = user.injuryFlags.length ? user.injuryFlags.join(", ") : "none reported";
-  const physio = user.activePhysioNote ? user.activePhysioNote.slice(0, 1200) : "none";
+  const injuries = user.injuryFlags.length ? user.injuryFlags.join(", ").replace(/<\//g, "&lt;/") : "none reported";
+  const physio = user.activePhysioNote ? user.activePhysioNote.slice(0, 1200).replace(/<\//g, "&lt;/") : "none";
+  const safeName = user.fullName.replace(/<\//g, "&lt;/");
   const body = [
     user.age !== null ? `age ${user.age}` : "",
     user.heightCm !== null ? `${user.heightCm} cm` : "",
@@ -60,7 +61,7 @@ function profileBlock(user: UserProfile | null): string {
     .join(", ");
 
   return `<athlete_data>
-- Name: ${user.fullName}
+- Name: ${safeName}
 - Coaching tone requested: ${user.coachingTone}
 - Where they train: ${user.workoutSetting}
 - Goal: ${user.fitnessGoal}
@@ -100,7 +101,7 @@ export async function POST(req: NextRequest) {
   return handle(async () => {
     const startedAt = Date.now();
     const user = await requireUser(req);
-    const body = await readJsonBody(req, 16 * 1024);
+    const body = await readJsonBody(req, 32 * 1024);
 
     const lang = getLanguageByCode(clip(body.languageCode, 10) || user.preferredLanguage || "hi-IN");
     const exercise = clip(body.exercise, 80) || "Squat";

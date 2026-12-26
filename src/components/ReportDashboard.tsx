@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import { Activity, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-react";
+import Sparkline from "@/components/Sparkline";
+import { direction, numericValue, type Reading } from "@/lib/trends";
 import { outOfRange, rangeBounds, type LabResult, type ReportInsights, type Suggestion } from "@/lib/labInsights";
 
 interface ReportDashboardProps {
@@ -11,6 +13,8 @@ interface ReportDashboardProps {
   languageName: string;
   /** True for an older saved scan that kept only its out-of-range results: totals are not shown. */
   partial?: boolean;
+  /** Readings of the same test from reports scanned earlier, oldest first. Empty when there are none. */
+  earlierFor?: (result: LabResult) => Reading[];
 }
 
 // Status is carried by a dot plus a word, never by colour alone. Text stays in the text inks.
@@ -21,12 +25,16 @@ const STATUS: Record<LabResult["status"], { label: string; dot: string }> = {
   unknown: { label: "Range not read", dot: "bg-line-strong" },
 };
 
-function StatusPill({ status }: { status: LabResult["status"] }) {
+function StatusPill({ status, source }: { status: LabResult["status"]; source?: LabResult["statusSource"] }) {
   const s = STATUS[status];
+  const label =
+    source === "lab" && (status === "high" || status === "low")
+      ? `${s.label} · lab flag`
+      : s.label;
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px] font-medium text-ink">
       <span className={`h-2 w-2 rounded-full ${s.dot}`} aria-hidden="true" />
-      {s.label}
+      {label}
     </span>
   );
 }
@@ -106,7 +114,7 @@ function Overview({ inRange, outside, unread }: { inRange: number; outside: numb
     <div className="space-y-3">
       <p className="text-[15px] text-ink">
         <span className="text-3xl font-medium tabular-nums">{outside}</span>
-        <span className="text-ink-2"> of {total} results {outside === 1 ? "is" : "are"} outside the printed range</span>
+        <span className="text-ink-2"> of {total} results {outside === 1 ? "needs" : "need"} a look</span>
       </p>
       <div className="flex h-2.5 gap-0.5" aria-hidden="true">
         {parts
@@ -127,36 +135,72 @@ function Overview({ inRange, outside, unread }: { inRange: number; outside: numb
   );
 }
 
-function ResultCard({ result }: { result: LabResult }) {
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+/**
+ * This result against the same test in earlier reports: a small line of values, oldest to newest, and
+ * one plain sentence. Text carries the meaning; the line only shows the shape.
+ */
+function Trend({ result, earlier }: { result: LabResult; earlier: Reading[] }) {
+  const current = numericValue(result.value);
+  if (current === null || earlier.length === 0) return null;
+  const past = earlier.slice(-5);
+  const values = [...past.map((r) => r.value), current];
+  const last = past[past.length - 1];
+  const dir = direction(last.value, current);
+  const word = dir === "same" ? "Same as" : dir === "up" ? "Up from" : "Down from";
+  const label = `${result.test}: ${past.map((r) => `${r.valueText} scanned ${shortDate(r.at)}`).join(", ")}, now ${result.value}`;
+  return (
+    <div className="flex items-center gap-3 border-t border-line pt-2.5">
+      <Sparkline values={values} label={label} />
+      <p className="min-w-0 text-[13px] text-ink-2">
+        <span className="font-medium text-ink">
+          {word} {last.valueText}
+        </span>{" "}
+        in the report scanned {shortDate(last.at)}
+        {past.length > 1 && ` · ${past.length + 1} readings`}
+      </p>
+    </div>
+  );
+}
+
+function ResultCard({ result, earlier = [] }: { result: LabResult; earlier?: Reading[] }) {
+  const isLabOnly = result.statusSource === "lab" && !rangeBounds(result.range);
   return (
     <li className="space-y-2.5 rounded-lg border border-line p-3.5 sm:space-y-3 sm:p-4">
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0 break-words text-sm font-medium text-ink">{result.test}</span>
-        <StatusPill status={result.status} />
+        <StatusPill status={result.status} source={result.statusSource} />
       </div>
       <div className="text-2xl font-medium tabular-nums text-ink">
         {result.value}
         {result.unit && <span className="ml-1 text-sm font-normal text-ink-3">{result.unit}</span>}
       </div>
       <RangeBar result={result} />
-      {!rangeBounds(result.range) && result.range && <p className="text-[13px] text-ink-3">Range {result.range}</p>}
+      {!rangeBounds(result.range) && result.range && <p className="text-[13px] text-ink-3">Printed range {result.range}</p>}
+      {isLabOnly && !result.range && (
+        <p className="text-[13px] text-ink-3">
+          Marked {result.status} on your report. No numeric range could be read to check it against.
+        </p>
+      )}
+      <Trend result={result} earlier={earlier} />
       {result.reference && (
         <details className="border-t border-line pt-2.5 text-[13px]">
-          <summary className="cursor-pointer text-ink-2 hover:text-ink">About this test</summary>
+          <summary className="cursor-pointer text-ink-2 hover:text-ink">What this test measures</summary>
           <div className="mt-2 space-y-2" lang="en">
             <p className="leading-relaxed text-ink-2">{result.reference.summary}</p>
             <p className="text-ink-3">
-              Source:{" "}
+              From{" "}
               <a
                 href={result.reference.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-ink-2 underline underline-offset-2 hover:text-ink"
               >
-                {result.reference.title}, MedlinePlus.gov
+                {result.reference.title}
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>{" "}
-              (US National Library of Medicine, in English). General information, not about your result.
+              (MedlinePlus, US National Library of Medicine, in English). About the test in general, not your result.
             </p>
           </div>
         </details>
@@ -178,7 +222,7 @@ function ResultRow({ result }: { result: LabResult }) {
       </span>
       <span className="col-span-2 flex items-center justify-between gap-3 sm:col-span-1 sm:justify-end">
         {result.range && <span className="text-[13px] text-ink-3 sm:hidden">Range {result.range}</span>}
-        <StatusPill status={result.status} />
+        <StatusPill status={result.status} source={result.statusSource} />
       </span>
     </li>
   );
@@ -189,17 +233,17 @@ type SuggestionTab = { key: string; label: string; icon: React.ReactNode; items:
 /** The suggestion groups behind tabs, so a long report stays short enough to read on a phone. */
 function Suggestions({ insights, languageName }: { insights: ReportInsights; languageName: string }) {
   const tabs: SuggestionTab[] = [
-    { key: "improve", label: "Health", icon: <Salad />, items: insights.improve },
-    { key: "exercises", label: "Exercises", icon: <Activity />, items: insights.exercises },
+    { key: "improve", label: "Food and habits", icon: <Salad />, items: insights.improve },
+    { key: "exercises", label: "Exercise", icon: <Activity />, items: insights.exercises },
     { key: "tips", label: "Tips", icon: <Lightbulb />, items: insights.tips },
-    { key: "doctor", label: "Doctor", icon: <Stethoscope />, items: insights.askDoctor.map((text) => ({ text, basedOn: "" })) },
+    { key: "doctor", label: "Ask your doctor", icon: <Stethoscope />, items: insights.askDoctor.map((text) => ({ text, basedOn: "" })) },
   ].filter((t) => t.items.length > 0);
   const [active, setActive] = useState(tabs[0]?.key ?? "");
   const current = tabs.find((t) => t.key === active) ?? tabs[0];
   if (!current) return null;
   const titles: Record<string, string> = {
-    improve: "Improve your health",
-    exercises: "Exercises for you",
+    improve: "Food and habits",
+    exercises: "Exercise topics to discuss",
     tips: "Health tips",
     doctor: "Questions to ask your doctor",
   };
@@ -208,9 +252,9 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="label">Your suggestions</h3>
-        <span className="text-[13px] text-ink-3">Written in {languageName}</span>
+        <span className="text-[13px] text-ink-3">Suggestions in {languageName}</span>
       </div>
-      <div className="seg w-full" role="group" aria-label="Suggestion type">
+      <div className="seg grid w-full grid-cols-2 sm:inline-flex" role="group" aria-label="Suggestion type">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -243,17 +287,17 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
 }
 
 /** Checked results and suggestions for a scanned lab report. */
-export default function ReportDashboard({ state, insights, note, languageName, partial = false }: ReportDashboardProps) {
+export default function ReportDashboard({ state, insights, note, languageName, partial = false, earlierFor }: ReportDashboardProps) {
   if (state === "loading") {
     return (
       <div role="status" className="space-y-3" aria-label="Checking the results and preparing your suggestions">
         <p className="text-[13px] text-ink-2">
-          Checking the results and preparing your suggestions. This takes about 15 seconds.
+          Checking results against the ranges on your report and preparing suggestions.
         </p>
-        <div className="h-2.5 animate-pulse rounded-full bg-raised" />
+        <div className="h-2.5 rounded-full bg-raised" />
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="h-28 animate-pulse rounded-lg bg-raised" />
-          <div className="h-28 animate-pulse rounded-lg bg-raised" />
+          <div className="h-24 rounded-lg border border-line bg-raised/60" />
+          <div className="h-24 rounded-lg border border-line bg-raised/60" />
         </div>
       </div>
     );
@@ -269,10 +313,17 @@ export default function ReportDashboard({ state, insights, note, languageName, p
   const flagged = outOfRange(insights.results);
   const inRange = insights.results.filter((r) => r.status === "normal").length;
   const unread = insights.results.filter((r) => r.status === "unknown").length;
-  const hasSuggestions = insights.improve.length + insights.exercises.length + insights.tips.length > 0;
+  const hasSuggestions =
+    insights.improve.length + insights.exercises.length + insights.tips.length + insights.askDoctor.length > 0;
 
   return (
     <div className="space-y-7">
+      <p className="well px-4 py-2.5 text-[13px] text-ink-2">
+        AI read this report. Check values and units against your original report and discuss results with your doctor.
+        {insights.droppedRows > 0
+          ? ` ${insights.droppedRows} ${insights.droppedRows === 1 ? "row was" : "rows were"} omitted because no verifiable number matched the text.`
+          : ""}
+      </p>
       {partial ? (
         <div className="space-y-2">
           <p className="text-[15px] text-ink">
@@ -289,13 +340,13 @@ export default function ReportDashboard({ state, insights, note, languageName, p
         {/* Results */}
         <div className="space-y-7 xl:col-span-7">
           <section className="space-y-3">
-            <h3 className="label">Outside the printed range</h3>
+            <h3 className="label">Outside range or flagged by the lab</h3>
             {flagged.length === 0 ? (
               <p className="text-[13px] text-ink-2">No result that could be checked is outside its printed range.</p>
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2">
                 {flagged.map((r, idx) => (
-                  <ResultCard key={idx} result={r} />
+                  <ResultCard key={idx} result={r} earlier={earlierFor?.(r)} />
                 ))}
               </ul>
             )}
@@ -308,12 +359,6 @@ export default function ReportDashboard({ state, insights, note, languageName, p
                 <ResultRow key={idx} result={r} />
               ))}
             </ul>
-            {insights.droppedRows > 0 && (
-              <p className="mt-2 text-[13px] text-ink-3">
-                {insights.droppedRows} more {insights.droppedRows === 1 ? "row was" : "rows were"} left out because{" "}
-                {insights.droppedRows === 1 ? "it has" : "they have"} no number or could not be matched to the report.
-              </p>
-            )}
           </details>
         </div>
 
@@ -327,9 +372,9 @@ export default function ReportDashboard({ state, insights, note, languageName, p
           <p className="well flex items-start gap-2 px-4 py-3 text-[13px] text-ink-2">
             <HeartPulse className="mt-0.5 shrink-0 text-ink-3" />
             <span>
-              Low, High and In range come from the ranges printed on your report. Outside a range is not always a
-              problem. This is general fitness and food guidance, not a diagnosis. Discuss your results with your doctor
-              before changing treatment.
+              High and Low come from the range printed on your report, or from the lab&apos;s own H or L mark where no
+              numeric range could be read. This is general fitness and food guidance, not a diagnosis. Discuss your
+              results with your doctor before changing treatment.
             </span>
           </p>
         </div>

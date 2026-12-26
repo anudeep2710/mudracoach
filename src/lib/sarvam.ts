@@ -3,7 +3,6 @@ import {
   clientIp,
   rateLimit,
   rateLimitKey,
-  rateLimitPeek,
   SARVAM_ADMIN_BURST_LIMIT,
   SARVAM_GLOBAL_LIMIT,
   SARVAM_IP_LIMIT,
@@ -71,9 +70,7 @@ export async function liveGate(req: NextRequest, user: UserProfile): Promise<Liv
 
   const limited = (retryAfterSec: number, limit: number): LiveGate => ({
     live: false,
-    reason: `Rate limit reached (${limit} AI calls per 10 minutes). Try again in about ${Math.ceil(
-      retryAfterSec / 60
-    )} min. Showing a preview instead.`,
+    reason: `That was ${limit} AI calls in 10 minutes. Try again in about ${Math.ceil(retryAfterSec / 60)} min.`,
   });
   const busy: LiveGate = {
     live: false,
@@ -85,23 +82,18 @@ export async function liveGate(req: NextRequest, user: UserProfile): Promise<Liv
   const ownKey = rateLimitKey(req, user.id);
   const ipKey = `sarvam:ipcap:${clientIp(req)}`;
 
-  const ownPeek = rateLimitPeek(`sarvam:${ownKey}`, burstLimit);
-  if (!ownPeek.allowed) return limited(ownPeek.retryAfterSec, burstLimit.limit);
+  // Charge burst limits synchronously BEFORE any await so concurrent bursts cannot slip through.
+  const ownBurst = rateLimit(`sarvam:${ownKey}`, burstLimit);
+  if (!ownBurst.allowed) return limited(ownBurst.retryAfterSec, burstLimit.limit);
   if (!isAdmin) {
-    const ipPeek = rateLimitPeek(ipKey, SARVAM_IP_LIMIT);
-    if (!ipPeek.allowed) return limited(ipPeek.retryAfterSec, SARVAM_IP_LIMIT.limit);
-    if (!rateLimitPeek("sarvam:global", SARVAM_GLOBAL_LIMIT).allowed) return busy;
+    const ipBurst = rateLimit(ipKey, SARVAM_IP_LIMIT);
+    if (!ipBurst.allowed) return limited(ipBurst.retryAfterSec, SARVAM_IP_LIMIT.limit);
+    if (!rateLimit("sarvam:global", SARVAM_GLOBAL_LIMIT).allowed) return busy;
   }
 
-  // Persistent Neon-backed daily + lifetime per-account + global daily circuit breaker
+  // Persistent atomic Neon-backed daily + lifetime per-account + global daily circuit breaker
   const quota = await consumeAccountQuota(user);
   if (!quota.allowed) return { live: false, reason: quota.reason };
-
-  rateLimit(`sarvam:${ownKey}`, burstLimit);
-  if (!isAdmin) {
-    rateLimit(ipKey, SARVAM_IP_LIMIT);
-    rateLimit("sarvam:global", SARVAM_GLOBAL_LIMIT);
-  }
 
   return { live: true, apiKey };
 }
@@ -120,9 +112,9 @@ export async function upstreamFailureReason(product: string, res: Response): Pro
     detail = "";
   }
   console.warn(`[sarvam] ${product} HTTP ${res.status}: ${detail}`);
-  if (res.status === 401 || res.status === 403) return `${product} rejected the server's API key. Showing a preview instead.`;
-  if (res.status === 429) return `${product} is rate-limited or out of credits. Showing a preview instead.`;
-  return `${product} is unavailable right now (HTTP ${res.status}). Showing a preview instead.`;
+  if (res.status === 401 || res.status === 403) return `${product} rejected the server's API key. Showing on-device preview.`;
+  if (res.status === 402 || res.status === 429) return `${product} credits or rate limit reached. Showing on-device preview.`;
+  return `${product} is unavailable right now (HTTP ${res.status}). Showing on-device preview.`;
 }
 
 export function thrownFailureReason(product: string, err: unknown): string {
@@ -130,6 +122,31 @@ export function thrownFailureReason(product: string, err: unknown): string {
   console.warn(`[sarvam] ${product} call failed:`, err instanceof Error ? err.message : err);
   if (name === "TimeoutError" || name === "AbortError") return `${product} timed out. Showing a preview instead.`;
   return `${product} could not be reached. Showing a preview instead.`;
+}
+
+/** Validates common browser audio container headers (WebM/EBML, WAV/RIFF, OGG, MP3/ID3, MP4/M4A ftyp, FLAC). */
+export function hasValidAudioMagic(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  // WebM / Matroska: 1A 45 DF A3
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return true;
+  // WAV / RIFF....WAVE
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+  ) return true;
+  // OGG: OggS
+  if (bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) return true;
+  // MP4 / M4A: ....ftyp
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return true;
+  // FLAC: fLaC
+  if (bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43) return true;
+  // MP3: ID3 or valid MPEG/AAC-ADTS frame sync bytes (rejects UTF-16 BOM FF FE)
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  if (
+    bytes[0] === 0xff &&
+    (bytes[1] === 0xfb || bytes[1] === 0xf3 || bytes[1] === 0xf2 || bytes[1] === 0xe3 || bytes[1] === 0xf1 || bytes[1] === 0xf9)
+  ) return true;
+  return false;
 }
 
 /** Client-input errors (missing text, oversized file). These are not upstream failures, so they keep 4xx. */

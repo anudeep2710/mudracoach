@@ -67,12 +67,19 @@ function Home() {
   const [exercise, setExercise] = useState<ExerciseName>("Squat");
 
   const language = getLanguageByCode(user?.preferredLanguage ?? DEFAULT_LANGUAGE_CODE);
-  const coach = useCoach({ user, language, exercise, updateProfile: auth.updateProfile });
+  const coach = useCoach({
+    user,
+    language,
+    exercise,
+    updateProfile: auth.updateProfile,
+    onUsageChanged: auth.refreshQuota,
+  });
   const { evaluateForm, trackPose } = coach;
 
   const handleSustainedDrift = useCallback(
     (pose: PoseTelemetry) => {
-      void evaluateForm({ pose, autoSpeak: true });
+      // Auto-drift uses on-device speech cues (0 Sarvam credits); live AI checks run on explicit tap.
+      void evaluateForm({ pose, autoSpeak: true, localOnly: true });
     },
     [evaluateForm]
   );
@@ -95,10 +102,16 @@ function Home() {
     if (!result.ok) setLanguageError("Could not save your language. Try again.");
   };
 
-  const { stopCamera } = engine;
+  const { stopCamera, resetCounter } = engine;
   useEffect(() => {
     if (activeTab !== "spotter" || !user) stopCamera();
   }, [activeTab, stopCamera, user]);
+
+  // Reset on-device rep counter whenever the signed-in account changes.
+  const currentUserId = user?.id ?? null;
+  useEffect(() => {
+    resetCounter();
+  }, [currentUserId, resetCounter]);
 
   // An expired or revoked session lands on the sign-in form, with the reason shown there.
   const { sessionExpired } = auth;
@@ -180,28 +193,38 @@ function Home() {
     <AppShell
       key={user.id}
       activeTab={activeTab}
-      onTabChange={setActiveTab}
+      onTabChange={(tab) => {
+        setActiveTab(tab);
+        if (tab === "profile") void auth.refresh();
+      }}
       language={language}
       onLanguageChange={handleLanguageChange}
       user={user}
+      quota={auth.quota}
       notice={notice}
       onDismissNotice={dismissNotice}
     >
       {activeTab === "spotter" && (
         <SpotterWorkspace
           user={user}
+          quota={auth.quota}
           language={language}
           exercise={exercise}
           onExerciseChange={setExercise}
           engine={engine}
           coach={coach}
           onCheckForm={handleCheckForm}
+          onOpenScan={(scan) => {
+            coach.openScan(scan);
+            setActiveTab("chart");
+          }}
         />
       )}
 
       {activeTab === "chart" && (
         <ChartWorkspace
           language={language}
+          quota={auth.quota}
           coach={coach}
           activePhysioNote={user.activePhysioNote}
           onSyncNoteToProfile={auth.updateProfile}
@@ -213,9 +236,10 @@ function Home() {
       {activeTab === "profile" && (
         <ProfileWorkspace
           user={user}
+          quota={auth.quota}
+          quotaUnavailable={auth.quotaUnavailable}
           busy={auth.busy}
           onUpdateProfile={auth.updateProfile}
-          onUpgradeGuest={auth.signUp}
           onSignOut={auth.signOut}
         />
       )}

@@ -29,10 +29,13 @@ export async function POST(req: NextRequest) {
     const password = typeof body.password === "string" ? body.password : "";
     if (!email || !password || password.length > 200) throw new HttpError(400, "Email and password are required.");
 
-    // Per-email budget (10 per 10 minutes), whatever IP the attempts come from. Charged before any
-    // password work, and for unknown emails too, so it does not reveal which emails are registered.
-    const emailLimited = rateLimit(`signin:email:${email}`, SIGNIN_EMAIL_LIMIT);
-    if (!emailLimited.allowed) throw new HttpError(429, TOO_MANY);
+    // Scope primary lockout to email+IP so a remote attacker cannot lock out an account from another IP,
+    // with a higher global per-email safety ceiling against distributed credential stuffing.
+    const ip = clientIp(req);
+    const emailIpLimited = rateLimit(`signin:emailip:${email}:${ip}`, SIGNIN_EMAIL_LIMIT);
+    if (!emailIpLimited.allowed) throw new HttpError(429, TOO_MANY);
+    const emailGlobalLimited = rateLimit(`signin:email:${email}`, { limit: 30, windowMs: 10 * 60 * 1000 });
+    if (!emailGlobalLimited.allowed) throw new HttpError(429, TOO_MANY);
 
     const record = await getRepository().getUserByEmail(email);
     // verifyPassword is async and MUST be awaited. When there is no account (or no password on it),

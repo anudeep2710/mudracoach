@@ -137,6 +137,15 @@ export type NewPrismEvent = Omit<PrismEvent, "id" | "userId" | "createdAt">;
 export type NewDocumentScan = Omit<DocumentScan, "id" | "userId" | "createdAt">;
 export type NewVoiceLog = Omit<VoiceLog, "id" | "userId" | "createdAt">;
 
+/** Per-account AI call allowance returned to the signed-in user (never exposes other users). */
+export interface UserQuota {
+  usedToday: number;
+  limitToday: number;
+  usedLifetime: number;
+  limitLifetime: number | null;
+  resetsAt: "00:00 IST";
+}
+
 /**
  * Every /api/sarvam/* route answers HTTP 200 with this envelope.
  * `latencyMs` is always the real measured server time, never an invented number.

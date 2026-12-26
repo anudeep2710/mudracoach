@@ -103,6 +103,10 @@ export interface DocumentView extends api.DocumentData {
   mode: RecordMode;
   reason: string | null;
   docType: string;
+  /** True when the scan was detected or submitted as a lab report (blocks syncing into physio note). */
+  detectedLabReport: boolean;
+  /** Language code captured when this scan was created or reopened. */
+  languageCode: string;
   /** True once the scan is stored in the user's history. */
   saved: boolean;
   /** True when the text was copied into the profile's physio note. */
@@ -167,6 +171,8 @@ export interface EvaluateOptions {
   autoSpeak?: boolean;
   /** Also save the workout session (with this Prism event) afterwards. Default false. */
   save?: boolean;
+  /** When true (e.g., auto-drift), speak only the on-device cue and spend zero Sarvam calls. */
+  localOnly?: boolean;
 }
 
 export interface ScanInput {
@@ -183,6 +189,8 @@ export interface UseCoachOptions {
   exercise: ExerciseName;
   /** Usually `useAuth().updateProfile`. Needed only for `syncToProfile` scans. */
   updateProfile?: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
+  /** Called after any metered Sarvam API call completes so the UI balance refreshes immediately. */
+  onUsageChanged?: () => void;
 }
 
 export interface UseCoachResult {
@@ -316,7 +324,7 @@ function base64AudioUrl(audioBase64: string): string {
 // ---------------------------------------------------------------------------
 
 export function useCoach(options: UseCoachOptions): UseCoachResult {
-  const { user, language, exercise, updateProfile } = options;
+  const { user, language, exercise, updateProfile, onUsageChanged } = options;
 
   const [products, setProducts] = useState<ProductStatusMap>(initialProducts);
   const [reps, setReps] = useState(0);
@@ -340,6 +348,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const languageRef = useRef(language);
   const exerciseRef = useRef(exercise);
   const updateProfileRef = useRef(updateProfile);
+  const onUsageChangedRef = useRef(onUsageChanged);
   const documentRef = useRef<DocumentView | null>(null);
   const coachRef = useRef<CoachView | null>(null);
   const voiceCueRef = useRef<VoiceCue | null>(null);
@@ -347,6 +356,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   languageRef.current = language;
   exerciseRef.current = exercise;
   updateProfileRef.current = updateProfile;
+  onUsageChangedRef.current = onUsageChanged;
   documentRef.current = document;
   coachRef.current = coach;
   voiceCueRef.current = voiceCue;
@@ -355,6 +365,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const repsRef = useRef(0);
   const evaluatingRef = useRef(false);
   const savingRef = useRef(false);
+  const scanSeqRef = useRef(0);
+  const sessionGenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const localIdRef = useRef(0);
   /** The last Prism evaluation, kept so `saveSession` can persist it with the session. */
@@ -399,7 +411,11 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   /** Bulbul first; the browser's voice only when the server says no Sarvam audio was made. */
   const speak = useCallback(
     async (text: string, languageCode: string): Promise<VoiceCue | null> => {
+      const forUser = userRef.current?.id ?? null;
+      const gen = sessionGenRef.current;
       const res = await api.sarvamTts(text, languageCode);
+      onUsageChangedRef.current?.();
+      if (sessionGenRef.current !== gen || (userRef.current?.id ?? null) !== forUser) return null;
       if (!res.ok) {
         setNotice({ kind: "error", text: res.error });
         return null;
@@ -428,6 +444,10 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         }
       }
 
+      if (sessionGenRef.current !== gen || (userRef.current?.id ?? null) !== forUser) {
+        stopAudio();
+        return null;
+      }
       const cue: VoiceCue = { text, languageCode, mode: res.mode, latencyMs: res.latencyMs, spokenBy };
       setVoiceCue(cue);
       return cue;
@@ -470,16 +490,32 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   const userId = user?.id ?? null;
   useEffect(() => {
+    // Always clear account-bound transient state, history and audio when signing out or switching accounts.
+    sessionGenRef.current += 1;
+    scanSeqRef.current += 1;
+    stopAudio();
+    setProducts(initialProducts());
+    setReps(0);
+    repsRef.current = 0;
+    poseRef.current = null;
+    setDocument(null);
+    setPrism(null);
+    setCoach(null);
+    setVoiceCue(null);
+    setVoiceCommand(null);
+    setTranslation(null);
+    setParentsMessage(null);
+    setNotice(null);
+    setSessions([]);
+    setStats(null);
+    setScans([]);
+    setLogs([]);
+    lastEvalRef.current = null;
+
     if (userId) {
       void loadHistory();
-    } else {
-      // Signed out: saved rows belong to the account, so they leave the screen with it.
-      setSessions([]);
-      setStats(null);
-      setScans([]);
-      setLogs((prev) => prev.filter((entry) => !entry.saved));
     }
-  }, [userId, loadHistory]);
+  }, [userId, loadHistory, stopAudio]);
 
   const isAdmin = Boolean(user?.isAdmin);
   useEffect(() => {
@@ -508,7 +544,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     if (savingRef.current) return false;
     const currentUser = userRef.current;
     if (!currentUser) {
-      setNotice({ kind: "info", text: "Sign in or continue as a guest to save your workout." });
+      setNotice({ kind: "info", text: "Sign in to save your workout." });
       return false;
     }
     const pose = poseRef.current;
@@ -524,6 +560,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     const usesKnee = pose.exercise === "Squat" || pose.exercise === "Surya Namaskar";
     const usesBack = pose.exercise === "Squat" || pose.exercise === "Desk Posture";
 
+    const forUser = currentUser.id;
+    const gen = sessionGenRef.current;
     savingRef.current = true;
     setBusy({ saving: true });
     const res = await api.createSession({
@@ -541,6 +579,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     savingRef.current = false;
     setBusy({ saving: false });
 
+    if (sessionGenRef.current !== gen || userRef.current?.id !== forUser) return false;
     if (!res.ok) {
       setNotice({ kind: "error", text: `Could not save the session: ${res.error}` });
       return false;
@@ -551,11 +590,13 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       kind: "info",
       text: res.data.prismEvent ? "Session saved with its Prism form check." : "Session saved.",
     });
-    const refreshed = await api.listSessions();
-    if (refreshed.ok && userRef.current?.id === currentUser.id) {
-      setSessions(refreshed.data.sessions);
-      setStats(refreshed.data.stats);
-    }
+    // Refresh aggregate stats in the background so the rep counter resets immediately.
+    void api.listSessions().then((refreshed) => {
+      if (refreshed.ok && sessionGenRef.current === gen && userRef.current?.id === forUser) {
+        setSessions(refreshed.data.sessions);
+        setStats(refreshed.data.stats);
+      }
+    });
     return true;
   }, [setBusy]);
 
@@ -564,6 +605,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const evaluateForm = useCallback(
     async (opts: EvaluateOptions = {}): Promise<void> => {
       if (evaluatingRef.current) return; // one coaching round at a time (protects the shared rate limit)
+      const forUser = userRef.current?.id ?? null;
+      const gen = sessionGenRef.current;
+      const sameSession = () => sessionGenRef.current === gen && (userRef.current?.id ?? null) === forUser;
       evaluatingRef.current = true;
       setBusy({ evaluating: true });
 
@@ -571,6 +615,32 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         const pose = opts.pose ?? poseRef.current;
         const lang = languageRef.current;
         const currentExercise = pose?.exercise ?? exerciseRef.current;
+
+        // Auto-drift speaks an instant on-device cue using browser speech synthesis (0 Sarvam credits).
+        if (opts.localOnly) {
+          const text = (pose?.cueKey ? nativeCueFor(pose.cueKey, lang) : "") || pose?.formHint || lang.sampleSquatCue;
+          let spokenBy: VoiceCue["spokenBy"] = "none";
+          if (opts.autoSpeak !== false && typeof window !== "undefined" && "speechSynthesis" in window) {
+            try {
+              stopAudio();
+              const utterance = new SpeechSynthesisUtterance(text);
+              utterance.lang = lang.code;
+              window.speechSynthesis.speak(utterance);
+              spokenBy = "browser";
+            } catch {
+              spokenBy = "none";
+            }
+          }
+          setVoiceCue({
+            text,
+            languageCode: lang.code,
+            mode: "preview",
+            latencyMs: null,
+            spokenBy,
+          });
+          return;
+        }
+
         const userNote = (opts.userNote ?? "").trim();
         const doc = documentRef.current;
         // The coach reads only a few thousand characters of a scan, so it gets the lines that matter
@@ -590,6 +660,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           userNote,
           documentContext: docContextFor(PRISM_DOC_CONTEXT_CHARS),
         });
+        if (!sameSession()) return;
         if (!prismRes.ok) {
           setNotice({ kind: "error", text: `Form check failed: ${prismRes.error}` });
           return;
@@ -628,6 +699,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           poseContext,
           documentContext: docContextFor(CHAT_DOC_CONTEXT_CHARS),
         });
+        if (!sameSession()) return;
         let coachView: CoachView | null = null;
         if (chatRes.ok) {
           markProduct("sarvam105b", chatRes.mode, chatRes.reason, chatRes.latencyMs);
@@ -676,6 +748,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             cueText = nativeCueFor(pose.cueKey, lang) ?? CUE_TEXT_EN[pose.cueKey];
           }
           if (cueText) await speak(cueText, lang.code);
+          if (!sameSession()) return;
         }
 
         // Explain a preview once, in the server's own words.
@@ -684,21 +757,26 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       } finally {
         evaluatingRef.current = false;
         setBusy({ evaluating: false });
+        if (!opts.localOnly) onUsageChangedRef.current?.();
       }
 
-      if (opts.save) await saveSession();
+      if (opts.save && sameSession()) await saveSession();
     },
-    [markProduct, saveSession, setBusy, speak]
+    [markProduct, saveSession, setBusy, speak, stopAudio]
   );
 
   // --- voice command (Saaras) ----------------------------------------------
 
   const sendVoiceCommand = useCallback(
     async (audio: Blob): Promise<void> => {
+      const forUser = userRef.current?.id ?? null;
+      const gen = sessionGenRef.current;
+      const sameSession = () => sessionGenRef.current === gen && (userRef.current?.id ?? null) === forUser;
       setBusy({ voice: true });
       let transcript = "";
       try {
         const res = await api.sarvamStt(audio, languageRef.current.code);
+        if (!sameSession()) return;
         if (!res.ok) {
           setNotice({ kind: "error", text: res.error });
           return;
@@ -723,8 +801,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         transcript = res.data.transcript;
       } finally {
         setBusy({ voice: false });
+        onUsageChangedRef.current?.();
       }
-      await evaluateForm({ userNote: transcript });
+      if (sameSession() && transcript) await evaluateForm({ userNote: transcript });
     },
     [evaluateForm, markProduct, setBusy]
   );
@@ -744,9 +823,13 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   const dictateLog = useCallback(
     async (audio: Blob): Promise<void> => {
+      const forUser = userRef.current?.id ?? null;
+      const gen = sessionGenRef.current;
+      const sameSession = () => sessionGenRef.current === gen && (userRef.current?.id ?? null) === forUser;
       setBusy({ dictating: true });
       try {
         const res = await api.sarvamDictate(audio);
+        if (!sameSession()) return;
         if (!res.ok) {
           setNotice({ kind: "error", text: res.error });
           return;
@@ -785,13 +868,14 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           saved: false,
         };
 
-        if (!userRef.current) {
+        if (!forUser || !userRef.current) {
           setLogs((prev) => [local, ...prev]);
-          setNotice({ kind: "info", text: "Log captured for this visit only. Sign in or continue as a guest to keep it." });
+          setNotice({ kind: "info", text: "Sign in to save this note to your account." });
           return;
         }
 
         const saved = await api.createLog({ cleanText, logType: "dictate", languageCode: lang, mode: "live" });
+        if (!sameSession()) return;
         if (saved.ok) {
           setLogs((prev) => [toLogEntry(saved.data.log), ...prev]);
           setNotice({ kind: "info", text: "Log saved." });
@@ -801,6 +885,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         }
       } finally {
         setBusy({ dictating: false });
+        onUsageChangedRef.current?.();
       }
     },
     [markProduct, setBusy]
@@ -810,21 +895,31 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   const scanDocument = useCallback(
     async (input: ScanInput): Promise<void> => {
+      const forUser = userRef.current?.id ?? null;
+      const scanLang = languageRef.current.code;
+      const seq = ++scanSeqRef.current;
+      const gen = sessionGenRef.current;
+      const isStale = () => scanSeqRef.current !== seq || sessionGenRef.current !== gen || (userRef.current?.id ?? null) !== forUser;
+
       setBusy({ scanning: true });
       try {
         const res = await api.sarvamDocumentUpload(input.file);
+        if (isStale()) return;
         if (!res.ok) {
           setNotice({ kind: "error", text: res.error });
           return;
         }
         markProduct("docai", res.mode, res.reason, res.latencyMs);
 
-        const docType = input.docType ?? "physio_note";
+        const docType = input.docType ?? "blood_report";
+        const isLabReport = docType !== "food_label" && (docType === "blood_report" || looksLikeLabReport(res.data.extractedText));
         let view: DocumentView = {
           ...res.data,
           mode: res.mode,
           reason: res.reason,
           docType,
+          detectedLabReport: isLabReport,
+          languageCode: scanLang,
           saved: false,
           syncedToProfile: false,
           insightsState: "none",
@@ -841,12 +936,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         let kind: CoachNotice["kind"] = res.mode === "preview" ? "preview" : "info";
         if (res.mode === "preview" && res.reason) notes.push(res.reason);
 
-        // A lab report gets its results checked and suggestions written. The text is shown meanwhile.
-        // The chosen document type is not relied on alone: it defaults to "physio note".
-        if (res.mode === "live" && (docType === "blood_report" || looksLikeLabReport(res.data.extractedText))) {
+        // Lab reports get checked against their printed ranges; food labels never trigger the lab pipeline.
+        if (res.mode === "live" && isLabReport) {
           view = { ...view, insightsState: "loading" };
           setDocument(view);
-          const insightsRes = await api.sarvamInsights(res.data.extractedText, languageRef.current.code);
+          const insightsRes = await api.sarvamInsights(res.data.extractedText, scanLang);
+          if (isStale()) return;
           if (insightsRes.ok && insightsRes.mode === "live" && insightsRes.data.results.length > 0) {
             view = { ...view, insightsState: "ready", insights: insightsRes.data, insightsNote: insightsRes.reason };
           } else {
@@ -854,11 +949,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             view = { ...view, insightsState: "unavailable", insightsNote: why ?? "The results could not be checked this time." };
           }
         }
+        if (isStale()) return;
         setDocument(view);
         const record = scanRecordFields(view.insights);
 
-        // Persist to the user's scan history.
-        if (userRef.current) {
+        // Persist to the user's scan history (only if still signed in as the same account).
+        if (forUser && userRef.current?.id === forUser) {
           const saved = await api.createScan({
             title: res.data.title,
             extractedText: res.data.extractedText,
@@ -866,9 +962,10 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             redFlags: record.redFlags.length ? record.redFlags : res.data.redFlags,
             guidance: record.guidance.length ? record.guidance : res.data.guidance,
             insights: view.insights,
-            languageCode: languageRef.current.code,
+            languageCode: scanLang,
             mode: res.mode,
           });
+          if (isStale()) return;
           if (saved.ok) {
             view = { ...view, saved: true, scanId: saved.data.scan.id };
             setScans((prev) => [saved.data.scan, ...prev]);
@@ -878,7 +975,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             notes.push(`The scan could not be saved: ${saved.error}`);
           }
         } else {
-          notes.push("Sign in or continue as a guest to keep this scan.");
+          notes.push("Sign in to keep this scan.");
         }
 
         // Optional sync into the profile's physio note: only a real, live-parsed upload of the user's own file.
@@ -904,10 +1001,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           }
         }
 
+        if (isStale()) return;
         setDocument(view);
         if (notes.length) setNotice({ kind, text: notes.join(" ") });
       } finally {
         setBusy({ scanning: false });
+        onUsageChangedRef.current?.();
       }
     },
     [markProduct, setBusy]
@@ -935,6 +1034,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       mode: scan.mode,
       reason: null,
       docType: scan.docType,
+      detectedLabReport:
+        scan.docType === "blood_report" || Boolean(insights) || (scan.docType !== "food_label" && looksLikeLabReport(scan.extractedText)),
+      languageCode: scan.languageCode || languageRef.current.code,
       saved: true,
       syncedToProfile: false,
       insightsState: insights ? "ready" : "none",
@@ -954,6 +1056,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         setNotice({ kind: "info", text: "There is no coach reply to translate yet. Run a form check first." });
         return;
       }
+      const forUser = userRef.current?.id ?? null;
+      const gen = sessionGenRef.current;
+      const sameSession = () => sessionGenRef.current === gen && (userRef.current?.id ?? null) === forUser;
       const target = targetLanguageCode ?? languageRef.current.code;
       // A live reply is in the language it was requested in. The server's preview tip is always English.
       const source = reply.mode === "live" ? reply.languageCode : "en-IN";
@@ -967,6 +1072,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       setBusy({ translating: true });
       try {
         const res = await api.sarvamTranslate({ text: reply.reply, sourceLanguageCode: source, targetLanguageCode: target });
+        if (!sameSession()) return;
         if (!res.ok) {
           setNotice({ kind: "error", text: res.error });
           return;
@@ -981,6 +1087,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         await speak(res.data.translatedText, target);
       } finally {
         setBusy({ translating: false });
+        onUsageChangedRef.current?.();
       }
     },
     [markProduct, setBusy, speak]
@@ -989,6 +1096,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   // --- parents' check-in (105B + Bulbul) ------------------------------------
 
   const parentsCheckIn = useCallback(async (): Promise<void> => {
+    const forUser = userRef.current?.id ?? null;
+    const gen = sessionGenRef.current;
+    const sameSession = () => sessionGenRef.current === gen && (userRef.current?.id ?? null) === forUser;
     const lang = languageRef.current;
     setBusy({ parents: true });
     try {
@@ -997,6 +1107,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         languageCode: lang.code,
         message: `Greet an older Indian parent warmly in ${lang.name}, encourage a gentle 15-minute walk, remind them to drink water, and ask how their knees feel today.`,
       });
+      if (!sameSession()) return;
       if (!res.ok) {
         setNotice({ kind: "error", text: res.error });
         return;
@@ -1015,6 +1126,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       }
     } finally {
       setBusy({ parents: false });
+      onUsageChangedRef.current?.();
     }
   }, [markProduct, setBusy, speak]);
 

@@ -125,11 +125,19 @@ export async function POST(req: NextRequest) {
         if (reference) r.reference = reference;
       });
 
-      // 4. Suggestions rest only on the checked results and the saved profile.
+      // 4. Suggestions rest only on the checked results and the saved profile, and consume their own quota call.
       const checked: ReportInsights = { ...EMPTY, results, droppedRows };
+      const suggestionGate = await liveGate(req, user);
+      if (!suggestionGate.live) {
+        return respond(
+          "live",
+          checked,
+          `Results were checked against your report, but AI suggestions were skipped: ${suggestionGate.reason}`
+        );
+      }
       try {
         const written = await complete(
-          gate.apiKey,
+          suggestionGate.apiKey,
           suggestionMessages({ results, profile: profileFacts(user), languageName: `${lang.name} (${lang.code})` }),
           2048,
           18000,

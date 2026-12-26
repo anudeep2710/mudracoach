@@ -2,25 +2,27 @@
 
 import React, { useState } from "react";
 import { Check, LogOut } from "lucide-react";
-import { DIET_OPTIONS, INJURY_OPTIONS, SETTING_OPTIONS, TONE_OPTIONS } from "@/components/AuthGate";
+import { DIET_OPTIONS, GOAL_OPTIONS, INJURY_OPTIONS, SETTING_OPTIONS, TONE_OPTIONS } from "@/components/AuthGate";
 import type { AuthActionResult } from "@/hooks/useAuth";
 import { initialsOf, langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
-import type { ProfilePatch, UserProfile } from "@/lib/types";
+import type { ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
 
 interface ProfileWorkspaceProps {
   user: UserProfile;
+  quota: UserQuota | null;
+  quotaUnavailable?: boolean;
   busy: boolean;
   onUpdateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
-  onUpgradeGuest: (input: { email: string; password: string; fullName: string }) => Promise<AuthActionResult>;
   onSignOut: () => Promise<void>;
 }
 
 export default function ProfileWorkspace({
   user,
+  quota,
+  quotaUnavailable = false,
   busy,
   onUpdateProfile,
-  onUpgradeGuest,
   onSignOut,
 }: ProfileWorkspaceProps) {
   const [fullName, setFullName] = useState(user.fullName);
@@ -36,12 +38,6 @@ export default function ProfileWorkspace({
   const [injuryFlags, setInjuryFlags] = useState<string[]>(user.injuryFlags);
   const [activePhysioNote, setActivePhysioNote] = useState(user.activePhysioNote);
   const [savedToast, setSavedToast] = useState(false);
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
-
-  // Guest-to-account upgrade state
-  const [upgradeEmail, setUpgradeEmail] = useState("");
-  const [upgradePassword, setUpgradePassword] = useState("");
-  const [upgradeMsg, setUpgradeMsg] = useState<string | null>(null);
 
   const toggleInjury = (flag: string) => {
     setInjuryFlags((prev) => (prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]));
@@ -76,26 +72,14 @@ export default function ProfileWorkspace({
     }
   };
 
-  const handleUpgrade = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setUpgradeMsg(null);
-    if (!upgradeEmail.trim() || upgradePassword.trim().length < 8) {
-      setUpgradeMsg("Enter a valid email and a password of at least 8 characters");
-      return;
-    }
-    const res = await onUpgradeGuest({
-      email: upgradeEmail.trim(),
-      password: upgradePassword,
-      fullName: fullName.trim() || "Athlete",
-    });
-    if (res.ok) {
-      setUpgradeEmail("");
-      setUpgradePassword("");
-      setUpgradeMsg("Account created. Your sets and scans are now synced");
-    } else {
-      setUpgradeMsg(res.error);
-    }
-  };
+  const aiCallsLeft = quota
+    ? Math.max(
+        0,
+        quota.limitLifetime !== null
+          ? Math.min(quota.limitToday - quota.usedToday, quota.limitLifetime - quota.usedLifetime)
+          : quota.limitToday - quota.usedToday
+      )
+    : null;
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -106,18 +90,14 @@ export default function ProfileWorkspace({
           </div>
           <div>
             <h1 className="page-title">{user.fullName}</h1>
-            <p className="mt-1 text-[13px] text-ink-2">
-              {user.isGuest ? "Guest session. Create an account below to sync across devices" : user.email}
-            </p>
+            <p className="mt-1 text-[13px] text-ink-2">{user.email}</p>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={() => user.isGuest ? setConfirmSignOut(true) : void onSignOut()}
+          onClick={() => void onSignOut()}
           disabled={busy}
-          aria-expanded={user.isGuest ? confirmSignOut : undefined}
-          aria-controls={user.isGuest && confirmSignOut ? "guest-sign-out" : undefined}
           className="btn btn-secondary"
         >
           <LogOut className="text-ink-3" />
@@ -125,58 +105,47 @@ export default function ProfileWorkspace({
         </button>
       </div>
 
-      {user.isGuest && confirmSignOut && (
-        <section id="guest-sign-out" aria-label="Confirm sign out" className="card space-y-3 p-5">
-          <p role="status" className="text-sm text-ink">
-            Create an account to keep access to this training log after you sign out
+      {quota && aiCallsLeft !== null ? (
+        <section className="card p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="section-title">AI calls</h2>
+            <span className="meta">{aiCallsLeft} left</span>
+          </div>
+          <p className="mt-1 text-[13px] text-ink-2">
+            Rep counting and on-device cues are always free. Daily AI calls reset at {quota.resetsAt}.
           </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setConfirmSignOut(false)} className="btn btn-primary">
-              Keep training
-            </button>
-            <button type="button" onClick={() => void onSignOut()} disabled={busy} className="btn btn-secondary">
-              Sign out
-            </button>
-          </div>
+          <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3 text-[13px] sm:grid-cols-3">
+            <div>
+              <dt className="text-ink-3">Used today</dt>
+              <dd className="figure mt-0.5 text-sm text-ink">
+                {quota.usedToday} / {quota.limitToday}
+              </dd>
+            </div>
+            {quota.limitLifetime !== null && (
+              <div>
+                <dt className="text-ink-3">Account total</dt>
+                <dd className="figure mt-0.5 text-sm text-ink">
+                  {quota.usedLifetime} / {quota.limitLifetime}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt className="text-ink-3">On-device spotting</dt>
+              <dd className="mt-0.5 text-sm font-medium text-ink">Unlimited</dd>
+            </div>
+          </dl>
         </section>
-      )}
-
-      {user.isGuest && (
-        <form onSubmit={handleUpgrade} className="card space-y-3 p-5">
-          <div>
-            <h2 className="section-title">Keep your workouts</h2>
-            <p className="text-[13px] text-ink-2">Turn this guest session into an account so your history is saved</p>
+      ) : quotaUnavailable ? (
+        <section className="card p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="section-title">AI calls</h2>
+            <span className="meta">AI balance unavailable</span>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <input
-              type="email"
-              aria-label="Email"
-              value={upgradeEmail}
-              onChange={(e) => setUpgradeEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="field"
-            />
-            <input
-              type="password"
-              aria-label="Password"
-              value={upgradePassword}
-              onChange={(e) => setUpgradePassword(e.target.value)}
-              autoComplete="new-password"
-              maxLength={200}
-              placeholder="Use at least 8 characters"
-              className="field"
-            />
-            <button type="submit" disabled={busy} className="btn btn-primary h-10">
-              Create account
-            </button>
-          </div>
-          {upgradeMsg && (
-            <p role="status" className="text-[13px] text-ink-2">
-              {upgradeMsg}
-            </p>
-          )}
-        </form>
-      )}
+          <p className="mt-1 text-[13px] text-ink-2">
+            Could not check your remaining AI calls just now. On-device rep counting and cues still work.
+          </p>
+        </section>
+      ) : null}
 
       <form onSubmit={handleSave} className="grid items-start gap-6 lg:grid-cols-12">
         {/* Left: who you are and how you train */}
@@ -184,7 +153,7 @@ export default function ProfileWorkspace({
           <section className="card space-y-4 p-5">
             <div>
               <h2 className="section-title">About you</h2>
-              <p className="text-[13px] text-ink-2">Used to size advice to your body. Age, height and weight are optional.</p>
+              <p className="text-[13px] text-ink-2">Age, height and weight are optional.</p>
             </div>
             <div className="space-y-1">
               <label className="label" htmlFor="prof-name">
@@ -206,6 +175,7 @@ export default function ProfileWorkspace({
                 <input
                   id="prof-age"
                   type="number"
+                  inputMode="numeric"
                   value={age}
                   onChange={(e) => setAge(e.target.value)}
                   placeholder="e.g. 28"
@@ -219,6 +189,7 @@ export default function ProfileWorkspace({
                 <input
                   id="prof-height"
                   type="number"
+                  inputMode="numeric"
                   value={heightCm}
                   onChange={(e) => setHeightCm(e.target.value)}
                   placeholder="e.g. 170"
@@ -232,6 +203,7 @@ export default function ProfileWorkspace({
                 <input
                   id="prof-weight"
                   type="number"
+                  inputMode="numeric"
                   value={weightKg}
                   onChange={(e) => setWeightKg(e.target.value)}
                   placeholder="e.g. 65"
@@ -257,10 +229,7 @@ export default function ProfileWorkspace({
                   onChange={(e) => setFitnessGoal(e.target.value)}
                   className="field"
                 >
-                  <option value="build_strength">Build strength</option>
-                  <option value="lose_fat">Lose fat</option>
-                  <option value="improve_mobility">Fix posture and mobility</option>
-                  <option value="rehab_recovery">Injury rehab</option>
+                  {GOAL_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                   <option value="general_fitness">General fitness</option>
                 </select>
               </div>
@@ -395,7 +364,7 @@ export default function ProfileWorkspace({
           {savedToast && (
             <span role="status" className="inline-flex items-center gap-2 text-[13px] text-ink-2">
               <Check className="text-ok" />
-              Saved and synced to the live spotter
+              Profile saved
             </span>
           )}
         </div>

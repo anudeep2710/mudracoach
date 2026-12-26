@@ -25,10 +25,10 @@ export const SETTING_OPTIONS = [
   { id: "outdoor_park", label: "Outdoors" },
 ] as const;
 
-const GOAL_OPTIONS = [
+export const GOAL_OPTIONS = [
   { id: "build_strength", label: "Build strength" },
   { id: "lose_fat", label: "Fat loss" },
-  { id: "improve_mobility", label: "Fix posture" },
+  { id: "improve_mobility", label: "Fix posture and mobility" },
   { id: "rehab_recovery", label: "Injury rehab" },
 ] as const;
 
@@ -103,9 +103,11 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
             <Wordmark />
             <span className="meta">Step {step} of 2</span>
           </div>
-          <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -mr-3">
-            Skip for now
-          </button>
+          {step === 1 && (
+            <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -mr-3">
+              Use defaults
+            </button>
+          )}
         </div>
 
         {(saveError || error) && (

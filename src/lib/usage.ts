@@ -1,10 +1,11 @@
 import { getAdminEmail } from "@/lib/auth";
-import { isNeonConfigured, query } from "@/lib/db";
-import type { UserProfile } from "@/lib/types";
+import { isNeonConfigured, query, transaction } from "@/lib/db";
+import type { UserProfile, UserQuota } from "@/lib/types";
 
 /**
  * Strict persistent per-account & global Sarvam AI call caps to protect the 1,100-credit budget.
- * Persists to Neon PostgreSQL (`ai_usage_daily`) when configured, with in-memory fallback for dev.
+ * Uses a multi-statement ReadCommitted Neon HTTP transaction where advisory locks are acquired
+ * BEFORE the check-and-increment statement takes its MVCC snapshot (race-proof under parallel bursts).
  */
 export const QUOTA_CONFIG = {
   userDailyLimit: 10,
@@ -18,9 +19,9 @@ export type QuotaDecision =
   | { allowed: false; reason: string };
 
 interface MemoryUsage {
-  daily: Map<string, number>; // `${date}:${userId}` -> calls
-  lifetime: Map<string, number>; // userId -> calls
-  globalNonAdminDaily: Map<string, number>; // date -> calls
+  daily: Map<string, number>;
+  lifetime: Map<string, number>;
+  globalNonAdminDaily: Map<string, number>;
 }
 
 const g = globalThis as typeof globalThis & { __mudraAiUsage?: MemoryUsage };
@@ -35,28 +36,80 @@ function mem(): MemoryUsage {
   return g.__mudraAiUsage;
 }
 
-function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10);
+/** Indian Standard Time calendar date (YYYY-MM-DD) so daily resets match midnight IST. */
+export function todayIst(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
-let tableEnsured = false;
+let ensureUsagePromise: Promise<void> | null = null;
 async function ensureUsageTable(): Promise<void> {
-  if (tableEnsured || !isNeonConfigured()) return;
-  await query(`
-    CREATE TABLE IF NOT EXISTS ai_usage_daily (
-      usage_date DATE NOT NULL,
-      user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      calls      INT NOT NULL DEFAULT 0,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (usage_date, user_id)
-    )
-  `);
-  tableEnsured = true;
+  if (!isNeonConfigured()) return;
+  if (!ensureUsagePromise) {
+    ensureUsagePromise = query(`
+      CREATE TABLE IF NOT EXISTS ai_usage_daily (
+        usage_date DATE NOT NULL,
+        user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        calls      INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (usage_date, user_id)
+      )
+    `)
+      .then(() => undefined)
+      .catch((err) => {
+        ensureUsagePromise = null;
+        throw err;
+      });
+  }
+  await ensureUsagePromise;
+}
+
+/** Read-only quota summary for the signed-in user (never increments; safe for /api/auth/me). Returns null on DB failure. */
+export async function getUserQuota(user: UserProfile): Promise<UserQuota | null> {
+  const isAdmin = Boolean(user.isAdmin);
+  const date = todayIst();
+  const limitToday = isAdmin ? QUOTA_CONFIG.adminDailyLimit : QUOTA_CONFIG.userDailyLimit;
+  const limitLifetime = isAdmin ? null : QUOTA_CONFIG.userLifetimeLimit;
+
+  if (!isNeonConfigured()) {
+    const store = mem();
+    return {
+      usedToday: store.daily.get(`${date}:${user.id}`) ?? 0,
+      limitToday,
+      usedLifetime: store.lifetime.get(user.id) ?? 0,
+      limitLifetime,
+      resetsAt: "00:00 IST",
+    };
+  }
+
+  try {
+    await ensureUsageTable();
+    const [row] = await query<{ u_today: number; u_life: number }>(
+      `SELECT
+         COALESCE((SELECT calls FROM ai_usage_daily WHERE usage_date = $1::date AND user_id = $2), 0)::int AS u_today,
+         COALESCE((SELECT SUM(calls) FROM ai_usage_daily WHERE user_id = $2), 0)::int AS u_life`,
+      [date, user.id]
+    );
+    return {
+      usedToday: Number(row?.u_today ?? 0),
+      limitToday,
+      usedLifetime: Number(row?.u_life ?? 0),
+      limitLifetime,
+      resetsAt: "00:00 IST",
+    };
+  } catch (err) {
+    console.error("[usage] getUserQuota failed:", err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecision> {
   const isAdmin = Boolean(user.isAdmin);
-  const date = todayUtc();
+  const date = todayIst();
   const dailyLimit = isAdmin ? QUOTA_CONFIG.adminDailyLimit : QUOTA_CONFIG.userDailyLimit;
 
   if (!isNeonConfigured()) {
@@ -69,19 +122,19 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
     if (usedToday >= dailyLimit) {
       return {
         allowed: false,
-        reason: `Account daily AI limit reached (${dailyLimit} live calls/day). On-device coaching stays available.`,
+        reason: `You have used today's ${dailyLimit} AI calls. They come back at midnight IST. Rep counting and on-device cues still work.`,
       };
     }
     if (!isAdmin && usedLifetime >= QUOTA_CONFIG.userLifetimeLimit) {
       return {
         allowed: false,
-        reason: `Account trial AI limit reached (${QUOTA_CONFIG.userLifetimeLimit} live calls). On-device coaching stays available.`,
+        reason: `You have used all ${QUOTA_CONFIG.userLifetimeLimit} AI calls on this account. Rep counting, on-device cues and your saved scans still work.`,
       };
     }
     if (!isAdmin && globalToday >= QUOTA_CONFIG.globalNonAdminDailyLimit) {
       return {
         allowed: false,
-        reason: "Daily shared AI budget reached. Showing on-device preview until tomorrow.",
+        reason: "Shared AI calls for today are used up. They come back at midnight IST. Rep counting and on-device cues still work.",
       };
     }
 
@@ -94,63 +147,88 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
   try {
     await ensureUsageTable();
 
-    const [todayRow] = await query<{ calls: number }>(
-      `SELECT calls FROM ai_usage_daily WHERE usage_date = $1::date AND user_id = $2`,
-      [date, user.id]
-    );
-    const usedToday = Number(todayRow?.calls ?? 0);
-    if (usedToday >= dailyLimit) {
+    // Multi-statement ReadCommitted transaction:
+    // 1. Set a 3 s lock timeout so stalled peers fail fast.
+    // 2. Lock shared daily key + user lifetime key in fixed order (prevents deadlocks & IST-midnight races).
+    // 3. Statement 4 takes a FRESH ReadCommitted snapshot AFTER both locks are acquired, then checks & upserts.
+    const results = await transaction([
+      { text: `SET LOCAL lock_timeout = '3000ms'` },
+      { text: `SELECT pg_advisory_xact_lock(hashtext('mudra_quota_day:' || $1::text))`, params: [date] },
+      { text: `SELECT pg_advisory_xact_lock(hashtext('mudra_quota_user:' || $1::text))`, params: [user.id] },
+      {
+        text: `WITH stats AS (
+           SELECT
+             COALESCE((SELECT calls FROM ai_usage_daily WHERE usage_date = $1::date AND user_id = $2), 0) AS u_today,
+             COALESCE((SELECT SUM(calls)::int FROM ai_usage_daily WHERE user_id = $2), 0) AS u_life,
+             COALESCE((
+               SELECT SUM(a.calls)::int
+               FROM ai_usage_daily a
+               JOIN users u ON u.id = a.user_id
+               WHERE a.usage_date = $1::date AND LOWER(COALESCE(u.email, '')) <> $3
+             ), 0) AS g_today
+         ),
+         gate AS (
+           SELECT
+             u_today,
+             CASE
+               WHEN u_today >= $4 THEN 'daily'
+               WHEN NOT $5::boolean AND u_life >= $6 THEN 'lifetime'
+               WHEN NOT $5::boolean AND g_today >= $7 THEN 'global'
+               ELSE 'ok'
+             END AS code
+           FROM stats
+         ),
+         upserted AS (
+           INSERT INTO ai_usage_daily (usage_date, user_id, calls, updated_at)
+           SELECT $1::date, $2, 1, NOW() FROM gate WHERE code = 'ok'
+           ON CONFLICT (usage_date, user_id)
+           DO UPDATE SET calls = ai_usage_daily.calls + 1, updated_at = NOW()
+           RETURNING calls
+         )
+         SELECT
+           (gate.code = 'ok') AS allowed,
+           gate.code AS reason_code,
+           COALESCE((SELECT calls FROM upserted), gate.u_today) AS used_today
+         FROM gate`,
+        params: [
+          date,
+          user.id,
+          getAdminEmail(),
+          dailyLimit,
+          isAdmin,
+          QUOTA_CONFIG.userLifetimeLimit,
+          QUOTA_CONFIG.globalNonAdminDailyLimit,
+        ],
+      },
+    ]);
+
+    const row = results[3]?.[0] as { allowed?: boolean; reason_code?: string; used_today?: number } | undefined;
+    if (!row || !row.allowed) {
+      const code = row?.reason_code ?? "daily";
+      if (code === "lifetime") {
+        return {
+          allowed: false,
+          reason: `You have used all ${QUOTA_CONFIG.userLifetimeLimit} AI calls on this account. Rep counting, on-device cues and your saved scans still work.`,
+        };
+      }
+      if (code === "global") {
+        return {
+          allowed: false,
+          reason: "Shared AI calls for today are used up. They come back at midnight IST. Rep counting and on-device cues still work.",
+        };
+      }
       return {
         allowed: false,
-        reason: `Account daily AI limit reached (${dailyLimit} live calls/day). On-device coaching stays available.`,
+        reason: `You have used today's ${dailyLimit} AI calls. They come back at midnight IST. Rep counting and on-device cues still work.`,
       };
     }
 
-    if (!isAdmin) {
-      const [lifeRow] = await query<{ total: string }>(
-        `SELECT COALESCE(SUM(calls), 0)::text AS total FROM ai_usage_daily WHERE user_id = $1`,
-        [user.id]
-      );
-      const usedLifetime = Number(lifeRow?.total ?? 0);
-      if (usedLifetime >= QUOTA_CONFIG.userLifetimeLimit) {
-        return {
-          allowed: false,
-          reason: `Account trial AI limit reached (${QUOTA_CONFIG.userLifetimeLimit} live calls). On-device coaching stays available.`,
-        };
-      }
-
-      const [globalRow] = await query<{ total: string }>(
-        `SELECT COALESCE(SUM(a.calls), 0)::text AS total
-         FROM ai_usage_daily a
-         JOIN users u ON u.id = a.user_id
-         WHERE a.usage_date = $1::date AND LOWER(COALESCE(u.email, '')) <> $2`,
-        [date, getAdminEmail()]
-      );
-      const globalToday = Number(globalRow?.total ?? 0);
-      if (globalToday >= QUOTA_CONFIG.globalNonAdminDailyLimit) {
-        return {
-          allowed: false,
-          reason: "Daily shared AI budget reached. Showing on-device preview until tomorrow.",
-        };
-      }
-    }
-
-    const [updated] = await query<{ calls: number }>(
-      `INSERT INTO ai_usage_daily (usage_date, user_id, calls, updated_at)
-       VALUES ($1::date, $2, 1, NOW())
-       ON CONFLICT (usage_date, user_id)
-       DO UPDATE SET calls = ai_usage_daily.calls + 1, updated_at = NOW()
-       RETURNING calls`,
-      [date, user.id]
-    );
-
-    return { allowed: true, usedToday: Number(updated?.calls ?? usedToday + 1), limitToday: dailyLimit };
+    return { allowed: true, usedToday: Number(row.used_today), limitToday: dailyLimit };
   } catch (err) {
     console.error("[usage] persistent quota check failed:", err instanceof Error ? err.message : err);
-    // Fail closed to protect credits if quota ledger cannot be verified.
     return {
       allowed: false,
-      reason: "Could not verify account AI quota right now. Showing on-device preview.",
+      reason: "We could not check your AI calls just now, so this one ran on your device. Try again in a moment.",
     };
   }
 }
@@ -166,7 +244,7 @@ export interface AdminUsageUserRow {
 }
 
 export interface AdminUsageSummary {
-  dateUtc: string;
+  dateIst: string;
   totalUsers: number;
   nonAdminCallsToday: number;
   adminCallsToday: number;
@@ -175,12 +253,12 @@ export interface AdminUsageSummary {
 }
 
 export async function getAdminUsageSummary(): Promise<AdminUsageSummary> {
-  const date = todayUtc();
+  const date = todayIst();
   const adminEmail = getAdminEmail();
 
   if (!isNeonConfigured()) {
     return {
-      dateUtc: date,
+      dateIst: date,
       totalUsers: 0,
       nonAdminCallsToday: mem().globalNonAdminDaily.get(date) ?? 0,
       adminCallsToday: 0,
@@ -193,6 +271,16 @@ export async function getAdminUsageSummary(): Promise<AdminUsageSummary> {
 
   const [countRow] = await query<{ total: string }>(`SELECT COUNT(*)::text AS total FROM users`);
   const [lifeRow] = await query<{ total: string }>(`SELECT COALESCE(SUM(calls), 0)::text AS total FROM ai_usage_daily`);
+  const [todayAgg] = await query<{ non_admin: string; admin: string }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN LOWER(COALESCE(u.email, '')) <> $2 THEN a.calls ELSE 0 END), 0)::text AS non_admin,
+       COALESCE(SUM(CASE WHEN LOWER(COALESCE(u.email, '')) = $2 THEN a.calls ELSE 0 END), 0)::text AS admin
+     FROM ai_usage_daily a
+     JOIN users u ON u.id = a.user_id
+     WHERE a.usage_date = $1::date`,
+    [date, adminEmail]
+  );
+
   const rows = await query<{
     id: string;
     email: string | null;
@@ -212,29 +300,21 @@ export async function getAdminUsageSummary(): Promise<AdminUsageSummary> {
     [date]
   );
 
-  let nonAdminCallsToday = 0;
-  let adminCallsToday = 0;
-  const users: AdminUsageUserRow[] = rows.map((r) => {
-    const admin = Boolean(r.email && r.email.trim().toLowerCase() === adminEmail);
-    const today = Number(r.calls_today ?? 0);
-    if (admin) adminCallsToday += today;
-    else nonAdminCallsToday += today;
-    return {
-      id: r.id,
-      email: r.email,
-      fullName: r.full_name,
-      isAdmin: admin,
-      callsToday: today,
-      callsLifetime: Number(r.calls_lifetime ?? 0),
-      createdAt: new Date(r.created_at).toISOString(),
-    };
-  });
+  const users: AdminUsageUserRow[] = rows.map((r) => ({
+    id: r.id,
+    email: r.email,
+    fullName: r.full_name,
+    isAdmin: Boolean(r.email && r.email.trim().toLowerCase() === adminEmail),
+    callsToday: Number(r.calls_today ?? 0),
+    callsLifetime: Number(r.calls_lifetime ?? 0),
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
 
   return {
-    dateUtc: date,
+    dateIst: date,
     totalUsers: Number(countRow?.total ?? users.length),
-    nonAdminCallsToday,
-    adminCallsToday,
+    nonAdminCallsToday: Number(todayAgg?.non_admin ?? 0),
+    adminCallsToday: Number(todayAgg?.admin ?? 0),
     totalCallsLifetime: Number(lifeRow?.total ?? 0),
     users,
   };

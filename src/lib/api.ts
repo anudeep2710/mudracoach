@@ -8,6 +8,8 @@
 // - Only *types* are imported from server-side modules.
 
 import { normalizeInsights, type ReportInsights } from "@/lib/labInsights";
+import type { OutdoorNow } from "@/lib/outdoor";
+import type { Band, FoodAnswer, FoodNutrient, FoodProduct, NutrientKey } from "@/lib/openFoodFacts";
 import type {
   DocumentScan,
   PrismEvent,
@@ -15,6 +17,7 @@ import type {
   RecordMode,
   SessionStats,
   UserProfile,
+  UserQuota,
   VoiceLog,
   WorkoutSession,
 } from "@/lib/types";
@@ -273,11 +276,88 @@ export interface SignInInput {
   password: string;
 }
 
-/** GET /api/auth/me -> the signed-in user, or null when signed out. */
-export async function getMe(): Promise<ApiResult<{ user: UserProfile | null }>> {
+function toQuota(value: unknown): UserQuota | null {
+  if (!isRecord(value)) return null;
+  const usedToday = num(value.usedToday);
+  const limitToday = num(value.limitToday);
+  const usedLifetime = num(value.usedLifetime);
+  if (usedToday === null || limitToday === null || usedLifetime === null) return null;
+  const limitLifetime = value.limitLifetime === null ? null : num(value.limitLifetime);
+  return {
+    usedToday,
+    limitToday,
+    usedLifetime,
+    limitLifetime,
+    resetsAt: "00:00 IST",
+  };
+}
+
+/** GET /api/auth/me -> the signed-in user & quota, or null when signed out. */
+export async function getMe(): Promise<ApiResult<{ user: UserProfile | null; quota: UserQuota | null }>> {
   const res = await request("/api/auth/me");
   if (!res.ok) return res;
-  return { ok: true, status: res.status, data: { user: isRecord(res.data) ? toUser(res.data.user) : null } };
+  const body = isRecord(res.data) ? res.data : {};
+  return {
+    ok: true,
+    status: res.status,
+    data: { user: toUser(body.user), quota: toQuota(body.quota) },
+  };
+}
+
+/** POST /api/outdoor — opt-in air quality & heat check (Open-Meteo, 0 Sarvam credits). */
+export async function getOutdoorNow(lat: number, lon: number): Promise<ApiResult<{ outdoor: OutdoorNow | null }>> {
+  // Rounded to about 11 km here, so the exact position never leaves the browser.
+  const round = (n: number) => Math.round(n * 10) / 10;
+  const res = await request("/api/outdoor", jsonInit("POST", { lat: round(lat), lon: round(lon) }));
+  if (!res.ok) return res;
+  const body = isRecord(res.data) ? res.data : {};
+  return { ok: true, status: res.status, data: { outdoor: (body.outdoor as OutdoorNow | null) ?? null } };
+}
+
+const NUTRIENT_KEYS: NutrientKey[] = ["sugars", "saturatedFat", "salt", "fibre", "protein"];
+
+function toFoodProduct(raw: unknown): FoodProduct | null {
+  if (!isRecord(raw)) return null;
+  const code = str(raw.code);
+  const name = str(raw.name).trim();
+  if (!/^\d{8,14}$/.test(code) || !name) return null;
+  const given = Array.isArray(raw.nutrients) ? raw.nutrients.filter(isRecord) : [];
+  const nutrients: FoodNutrient[] = NUTRIENT_KEYS.map((key) => {
+    const n = given.find((entry) => entry.key === key);
+    const per100 = num(n?.per100);
+    const band = n?.band === "low" || n?.band === "medium" || n?.band === "high" ? (n.band as Band) : null;
+    const usable = per100 !== null && per100 >= 0 && per100 <= 100;
+    return { key, per100: usable ? per100 : null, band: usable ? band : null };
+  });
+  const grade = str(raw.grade);
+  const nova = num(raw.nova);
+  const kcal = num(raw.kcal);
+  return {
+    code,
+    name: name.slice(0, 80),
+    brand: strOrNull(raw.brand)?.slice(0, 40) || null,
+    quantity: strOrNull(raw.quantity)?.slice(0, 30) || null,
+    grade: /^[a-e]$/.test(grade) ? (grade as FoodProduct["grade"]) : null,
+    nova: nova === 1 || nova === 2 || nova === 3 || nova === 4 ? nova : null,
+    isDrink: bool(raw.isDrink),
+    kcal: kcal !== null && kcal >= 0 && kcal <= 900 ? kcal : null,
+    nutrients,
+    // The link is built here from the checked barcode, never taken from the answer.
+    url: `https://world.openfoodfacts.org/product/${code}`,
+  };
+}
+
+/** POST /api/food — products for a name or a barcode (Open Food Facts, 0 Sarvam credits). */
+export async function findFood(by: { query: string } | { code: string }): Promise<ApiResult<FoodAnswer>> {
+  const res = await request("/api/food", jsonInit("POST", by));
+  if (!res.ok) return res;
+  const body = isRecord(res.data) ? res.data : {};
+  const status = body.status === "ok" || body.status === "busy" ? body.status : "unavailable";
+  const products = (Array.isArray(body.products) ? body.products : [])
+    .map(toFoodProduct)
+    .filter((p): p is FoodProduct => p !== null)
+    .slice(0, 3);
+  return { ok: true, status: res.status, data: { status, products: status === "ok" ? products : [] } };
 }
 
 async function userResponse<Extra extends object>(

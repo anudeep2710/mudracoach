@@ -58,7 +58,7 @@ const STEPS = [
   },
   {
     title: "Keep a record",
-    body: "Reps and form are logged per set. Scan a physio note or dictate how the session felt.",
+    body: "Reps and form are logged per set. Scan a blood report or physio note, or dictate how the session felt.",
   },
 ] as const;
 
@@ -74,64 +74,80 @@ function StagePreview() {
   const hindi = INDIAN_LANGUAGES[0];
   const p = POSE;
   return (
-    <div
-      role="img"
-      aria-label="Sample squat tracked by MudraCoach: knee at 75 degrees, back at 55 degrees, with a voice cue in Hindi"
-      className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-stage sm:aspect-[16/10]"
-    >
-      <svg viewBox="0 0 640 420" preserveAspectRatio="xMidYMid meet" className="h-full w-full" aria-hidden="true">
-        <line x1="60" y1="364" x2="580" y2="364" stroke="rgba(239, 233, 222, 0.22)" strokeWidth="2" />
+    <div className="space-y-3">
+      <div
+        role="img"
+        aria-label="Sample squat tracked by MudraCoach: knee at 75 degrees, back at 55 degrees, with an example voice cue in Hindi"
+        className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-stage sm:aspect-[16/10]"
+      >
+        <svg viewBox="0 0 640 420" preserveAspectRatio="xMidYMid meet" className="h-full w-full" aria-hidden="true">
+          <line x1="60" y1="364" x2="580" y2="364" stroke="rgba(239, 233, 222, 0.22)" strokeWidth="2" />
 
-        <g stroke={FAR} strokeWidth="11" strokeLinecap="round" transform="translate(12 -18)">
-          <line {...seg(p.ankle, p.knee)} />
-          <line {...seg(p.knee, p.hip)} />
-          <line {...seg(p.shoulder, p.elbow)} />
-          <line {...seg(p.elbow, p.wrist)} />
-        </g>
-
-        <g stroke={DRIFT} strokeLinecap="round" transform="translate(0 -14)">
-          <line {...seg(p.hip, p.shoulder)} strokeWidth="24" />
-          <line {...seg(p.shoulder, p.ear)} strokeWidth="9" />
-          <g strokeWidth="13">
+          <g stroke={FAR} strokeWidth="11" strokeLinecap="round" transform="translate(12 -18)">
             <line {...seg(p.ankle, p.knee)} />
             <line {...seg(p.knee, p.hip)} />
             <line {...seg(p.shoulder, p.elbow)} />
             <line {...seg(p.elbow, p.wrist)} />
           </g>
-        </g>
-        <circle cx={p.ear[0]} cy={p.ear[1] - 14} r="15" fill={DRIFT} />
 
-        <g fill={JOINT} transform="translate(0 -14)">
-          {[p.ankle, p.knee, p.hip, p.shoulder, p.elbow, p.wrist].map(([x, y]) => (
-            <circle key={`${x}-${y}`} cx={x} cy={y} r="4.5" />
-          ))}
-        </g>
+          <g stroke={DRIFT} strokeLinecap="round" transform="translate(0 -14)">
+            <line {...seg(p.hip, p.shoulder)} strokeWidth="24" />
+            <line {...seg(p.shoulder, p.ear)} strokeWidth="9" />
+            <g strokeWidth="13">
+              <line {...seg(p.ankle, p.knee)} />
+              <line {...seg(p.knee, p.hip)} />
+              <line {...seg(p.shoulder, p.elbow)} />
+              <line {...seg(p.elbow, p.wrist)} />
+            </g>
+          </g>
+          <circle cx={p.ear[0]} cy={p.ear[1] - 14} r="15" fill={DRIFT} />
 
-        <g fontFamily="var(--font-mono), monospace" fontSize="13">
-          <rect x="386" y="282" width="84" height="26" rx="6" fill="rgba(20, 19, 17, 0.85)" stroke="rgba(239, 233, 222, 0.16)" />
-          <text x="396" y="300" fill="#efe9de">
-            Knee 75°
-          </text>
-          <rect x="200" y="226" width="82" height="26" rx="6" fill="rgba(20, 19, 17, 0.85)" stroke="rgba(239, 233, 222, 0.16)" />
-          <text x="210" y="244" fill="#efe9de">
-            Back 55°
-          </text>
-        </g>
-      </svg>
+          <g fill={JOINT} transform="translate(0 -14)">
+            {[p.ankle, p.knee, p.hip, p.shoulder, p.elbow, p.wrist].map(([x, y]) => (
+              <circle key={`${x}-${y}`} cx={x} cy={y} r="4.5" />
+            ))}
+          </g>
 
-      <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 py-1.5 text-xs text-stage-ink sm:left-4 sm:top-4">
-        <span className="dot" data-tone="stage-warn" />
-        <span>Leaning too far forward</span>
+          <g fontFamily="var(--font-mono), monospace" fontSize="13" className="hidden sm:block">
+            <rect x="386" y="282" width="84" height="26" rx="6" fill="rgba(20, 19, 17, 0.85)" stroke="rgba(239, 233, 222, 0.16)" />
+            <text x="396" y="300" fill="#efe9de">
+              Knee 75°
+            </text>
+            <rect x="200" y="226" width="82" height="26" rx="6" fill="rgba(20, 19, 17, 0.85)" stroke="rgba(239, 233, 222, 0.16)" />
+            <text x="210" y="244" fill="#efe9de">
+              Back 55°
+            </text>
+          </g>
+        </svg>
+
+        <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 py-1.5 text-xs text-stage-ink sm:left-4 sm:top-4">
+          <span className="dot" data-tone="stage-warn" />
+          <span>Leaning too far forward</span>
+        </div>
+
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 hidden rounded-lg border border-stage-line bg-stage-raised px-4 py-2.5 sm:bottom-4 sm:left-4 sm:right-4 sm:block">
+          <div className="flex items-center gap-2 text-xs text-stage-ink-2">
+            <Volume2 className="size-3.5" />
+            <span>
+              Example voice cue · <span lang={langTag(hindi.code)}>{hindi.nativeName}</span>
+            </span>
+          </div>
+          <p lang={langTag(hindi.code)} className="native mt-1 text-sm text-stage-ink">
+            {hindi.sampleSquatCue}
+          </p>
+        </div>
       </div>
 
-      <div className="pointer-events-none absolute bottom-3 left-3 right-3 rounded-lg border border-stage-line bg-stage-raised px-4 py-2.5 sm:bottom-4 sm:left-4 sm:right-4">
-        <div className="flex items-center gap-2 text-xs text-stage-ink-2">
-          <Volume2 className="size-3.5" />
-          <span>
-            Voice cue · <span lang={langTag(hindi.code)}>{hindi.nativeName}</span>
+      {/* On narrow mobile screens, angle readouts and cue sit cleanly below the figure */}
+      <div className="card space-y-2 px-4 py-3 sm:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-3">
+          <span className="inline-flex items-center gap-1.5">
+            <Volume2 className="size-3.5" />
+            Example voice cue · <span lang={langTag(hindi.code)}>{hindi.nativeName}</span>
           </span>
+          <span className="figure text-ink-2">Knee 75° · Back 55°</span>
         </div>
-        <p lang={langTag(hindi.code)} className="native mt-1 text-sm text-stage-ink">
+        <p lang={langTag(hindi.code)} className="native text-sm text-ink">
           {hindi.sampleSquatCue}
         </p>
       </div>
@@ -167,10 +183,10 @@ export default function LandingPage({
         href="#get-started"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-surface focus:p-3"
       >
-        Skip to sign up
+        Skip to account form
       </a>
 
-      <header className="sticky top-0 z-30 border-b border-line bg-page/95 backdrop-blur-xs">
+      <header className="sticky top-0 z-30 border-b border-line bg-page/95 pt-[env(safe-area-inset-top)] backdrop-blur-xs">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
           <Wordmark
             onClick={() => {
@@ -196,7 +212,7 @@ export default function LandingPage({
               Sign in
             </button>
             <button type="button" onClick={() => openForm("signup")} className="btn btn-primary btn-sm">
-              Sign up
+              Create account
             </button>
           </div>
         </div>
@@ -305,7 +321,7 @@ export default function LandingPage({
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" onClick={() => openForm("signup")} className="btn btn-primary btn-lg">
-                Sign up
+                Create account
               </button>
               <button type="button" onClick={() => openForm("signin")} className="btn btn-secondary btn-lg">
                 Sign in

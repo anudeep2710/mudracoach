@@ -1,15 +1,19 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useMemo } from "react";
 import { AlertCircle, Camera, Check, FileText, Trash2, Upload, X } from "lucide-react";
+import FoodDashboard from "@/components/FoodDashboard";
 import ReportDashboard from "@/components/ReportDashboard";
+import TrendsBlock from "@/components/TrendsBlock";
+import { buildTrends, earlierReadings } from "@/lib/trends";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
-import type { IndianLanguage } from "@/lib/languages";
-import type { ProfilePatch, UserProfile } from "@/lib/types";
+import { getLanguageByCode, type IndianLanguage } from "@/lib/languages";
+import type { ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
 
 interface ChartWorkspaceProps {
   language: IndianLanguage;
+  quota: UserQuota | null;
   coach: UseCoachResult;
   activePhysioNote: string;
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
@@ -18,7 +22,7 @@ interface ChartWorkspaceProps {
 const DOC_TYPES = [
   { value: "blood_report", label: "Blood report", hint: "Results are checked against their ranges, with food, exercise and health suggestions." },
   { value: "physio_note", label: "Physio note", hint: "You can review the note and use it to guide your Spotter cues." },
-  { value: "food_label", label: "Food label", hint: "The text is read and saved so your coach can refer to it." },
+  { value: "food_label", label: "Food label", hint: "The text is read and saved. You can then look up the product to see its nutrition grade, sugars, salt and fat." },
 ] as const;
 
 const ACCEPTED_TYPES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
@@ -35,13 +39,24 @@ function fileProblem(file: File): string | null {
   return null;
 }
 
-export default function ChartWorkspace({ language, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
+export default function ChartWorkspace({ language, quota, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
+  const aiCallsLeft = quota
+    ? Math.max(
+        0,
+        quota.limitLifetime !== null
+          ? Math.min(quota.limitToday - quota.usedToday, quota.limitLifetime - quota.usedLifetime)
+          : quota.limitToday - quota.usedToday
+      )
+    : null;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [docType, setDocType] = useState<string>("blood_report");
   const [confirmation, setConfirmation] = useState<{ doc: UseCoachResult["document"]; originalNote: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // A picked file waits here until the user has checked it and pressed Submit. Nothing is sent before that.
   const [picked, setPicked] = useState<{ file: File; url: string } | null>(null);
@@ -69,19 +84,35 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
   };
 
   const handleDeleteScan = async (id: string) => {
-    const res = await api.deleteScan(id);
-    if (res.ok) {
-      coach.closeScan(id);
-      await coach.loadHistory();
+    setDeletingId(id);
+    setDeleteError(null);
+    try {
+      const res = await api.deleteScan(id);
+      if (res.ok) {
+        setConfirmDeleteId(null);
+        coach.closeScan(id);
+        await coach.loadHistory();
+      } else {
+        setDeleteError("Could not delete this scan. Try again.");
+      }
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const doc = coach.document;
+  // The same test across the saved reports, so an open result can be shown against earlier ones.
+  const trends = useMemo(() => buildTrends(coach.scans), [coach.scans]);
   const hasDoc = Boolean(doc);
-  // A document whose lab results were read is a report, not a physio note, whatever type was chosen.
-  const note = doc?.mode === "live" && doc.source === "upload" && doc.docType === "physio_note" && doc.insightsState !== "ready"
-    ? doc.extractedText.slice(0, 2000)
-    : "";
+  // Block applying detected lab reports (even if insights failed or are still loading) as a physio note.
+  const note =
+    doc?.mode === "live" &&
+    doc.source === "upload" &&
+    doc.docType === "physio_note" &&
+    !doc.detectedLabReport &&
+    doc.insightsState === "none"
+      ? doc.extractedText.slice(0, 2000)
+      : "";
   const noteIsActive = Boolean(note && activePhysioNote === note);
   const confirming = Boolean(confirmation && confirmation.doc === doc && confirmation.originalNote === activePhysioNote);
 
@@ -104,8 +135,9 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
     setConfirmation(null);
     setSaveError(null);
     coach.openScan(scan);
-    // The list sits below the report, so bring the opened report into view.
-    requestAnimationFrame(() => reportTop.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    // The list sits below the report, so bring the opened report into view while honoring reduced motion.
+    const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => reportTop.current?.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" }));
   };
 
   const docState = !doc
@@ -113,8 +145,8 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
     : doc.savedAt
     ? { tone: "ok", label: `Saved scan · ${savedOn(doc.savedAt)}` }
     : doc.parsed
-    ? { tone: "ok", label: "Parsed with Document AI" }
-    : { tone: undefined, label: "Not parsed yet" };
+    ? { tone: "ok", label: "Read just now" }
+    : { tone: undefined, label: "Not read yet" };
 
   return (
     <div className="space-y-6">
@@ -184,7 +216,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   {picked ? "Choose a different file" : "Upload a PDF or image, up to 4 MB"}
                 </div>
                 <div className="mt-1 text-[13px] text-ink-3">
-                  Nothing is read until you press Submit. Raw files are never stored.
+                  Nothing is sent until you press Submit. Files are sent to Sarvam AI for reading; extracted text is saved to your account.
                 </div>
               </button>
             )}
@@ -252,6 +284,12 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 </div>
               )}
 
+              <p className="text-xs text-ink-3">
+                Files are sent to Sarvam AI for reading; extracted text and checked results are saved to your account.{" "}
+                {docType === "blood_report" ? "Up to 3 AI calls." : "Uses 1 AI call."}
+                {aiCallsLeft !== null && aiCallsLeft <= 3 ? ` ${aiCallsLeft} left right now.` : ""}
+              </p>
+
               <button
                 type="button"
                 onClick={submitPicked}
@@ -259,7 +297,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 className="btn btn-primary btn-lg w-full"
               >
                 <Check />
-                Submit
+                Read this document
               </button>
             </section>
           )}
@@ -307,7 +345,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       Cancel
                     </button>
                     <button type="button" onClick={() => void applyNote()} disabled={saving} className="btn btn-primary">
-                      {saving ? "Saving..." : activePhysioNote ? "Replace note" : "Save note"}
+                      {saving ? "Saving…" : activePhysioNote ? "Replace note" : "Save note"}
                     </button>
                   </div>
                 </section>
@@ -319,7 +357,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 <>
                   {doc.redFlags.length > 0 && (
                     <div className="space-y-2">
-                      <h3 className="label">Flagged constraints</h3>
+                      <h3 className="label">Things to be careful with</h3>
                       <ul className="divide-y divide-line border-y border-line">
                         {doc.redFlags.map((flag, idx) => (
                           <li key={idx} className="flex items-start gap-2 py-2 text-sm text-ink">
@@ -333,7 +371,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
 
                   {doc.guidance.length > 0 && (
                     <div className="space-y-2">
-                      <h3 className="label">Recommended adjustments · {language.name}</h3>
+                      <h3 className="label">What to adjust · {language.name}</h3>
                       <ul className="divide-y divide-line border-y border-line">
                         {doc.guidance.map((g, idx) => (
                           <li key={idx} className="native flex items-start gap-2 py-2 text-sm text-ink">
@@ -347,11 +385,21 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
 
                   {doc.insightsState !== "none" && (
                     <ReportDashboard
+                      key={doc.scanId ?? doc.title}
                       state={doc.insightsState}
                       insights={doc.insights}
                       note={doc.insightsNote}
-                      languageName={language.name}
+                      languageName={getLanguageByCode(doc.languageCode || language.code).name}
                       partial={Boolean(doc.savedAt && doc.insightsNote)}
+                      earlierFor={(r) => earlierReadings(trends, r, { scanId: doc.scanId, at: doc.savedAt })}
+                    />
+                  )}
+
+                  {doc.docType === "food_label" && doc.extractedText && (
+                    <FoodDashboard
+                      key={`${doc.savedAt ?? "new"}|${doc.title}|${doc.extractedText.length}`}
+                      scanId={doc.scanId}
+                      text={doc.extractedText}
                     />
                   )}
 
@@ -384,6 +432,8 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
             </section>
           )}
 
+          <TrendsBlock trends={trends} />
+
           <section className="card p-5">
             <div className="flex items-baseline justify-between">
               <h2 className="section-title">Saved scans</h2>
@@ -391,6 +441,11 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
             </div>
             {coach.scans.length > 0 && (
               <p className="mt-1 text-[13px] text-ink-2">Open a scan to see its results again. Nothing is uploaded or read again.</p>
+            )}
+            {deleteError && (
+              <p role="alert" className="mt-2 text-[13px] text-bad">
+                {deleteError}
+              </p>
             )}
             {coach.scans.length === 0 ? (
               <p className="mt-2 text-[13px] text-ink-3">No saved scans yet</p>
@@ -402,16 +457,17 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   <div key={scan.id} className="flex items-center justify-between gap-3 py-3">
                     <button
                       type="button"
+                      disabled={coach.busy.scanning}
                       onClick={() => openSaved(scan)}
                       aria-current={isOpen ? "true" : undefined}
                       title="Open this scan"
-                      className="group -mx-2 flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      className="group -mx-2 flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium text-ink">{scan.title}</span>
                         <span className="mt-0.5 block text-[13px] text-ink-2">
                           {DOC_TYPES.find((t) => t.value === scan.docType)?.label ?? "Document"}
-                          {scan.mode !== "live" && " · Sample"}
+                          {scan.mode !== "live" && " · Preview"}
                           {" · "}
                           {savedOn(scan.createdAt)}
                           {scan.redFlags.length > 0 &&
@@ -419,18 +475,39 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                         </span>
                       </span>
                       <span className="shrink-0 text-[13px] font-medium text-ink-2 group-hover:text-ink">
-                        {isOpen ? "Open now" : "Open"}
+                        {isOpen ? "Showing" : "Open"}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteScan(scan.id)}
-                      className="btn btn-ghost btn-sm btn-square shrink-0"
-                      title="Delete scan"
-                      aria-label="Delete scan"
-                    >
-                      <Trash2 />
-                    </button>
+                    {confirmDeleteId === scan.id ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteScan(scan.id)}
+                          disabled={deletingId === scan.id}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {deletingId === scan.id ? "Deleting…" : "Delete"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          disabled={deletingId === scan.id}
+                          className="btn btn-ghost btn-sm"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(scan.id)}
+                        className="btn btn-ghost btn-sm btn-square shrink-0"
+                        title="Delete scan"
+                        aria-label="Delete scan"
+                      >
+                        <Trash2 />
+                      </button>
+                    )}
                   </div>
                   );
                 })}
