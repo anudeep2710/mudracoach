@@ -52,6 +52,8 @@ export interface UsePoseEngineOptions {
   /** Called (live camera only) when a form problem has been sustained, at most once per cooldown. */
   onSustainedDrift?: (telemetry: PoseTelemetry) => void;
   driftCooldownMs?: number;
+  /** Called (live camera only) on the very frame a rep is counted, with the new count. */
+  onRep?: (reps: number) => void;
 }
 
 export interface UsePoseEngineResult {
@@ -83,7 +85,7 @@ function cameraErrorMessage(err: unknown): string {
 }
 
 export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResult {
-  const { exercise, injuryFlags, onSustainedDrift, driftCooldownMs = DEFAULT_DRIFT_COOLDOWN_MS } = options;
+  const { exercise, injuryFlags, onSustainedDrift, driftCooldownMs = DEFAULT_DRIFT_COOLDOWN_MS, onRep } = options;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -105,6 +107,8 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
   injuryRef.current = injuryFlags;
   onDriftRef.current = onSustainedDrift;
   cooldownRef.current = driftCooldownMs;
+  const onRepRef = useRef(onRep);
+  onRepRef.current = onRep;
 
   const counterRef = useRef<RepCounterState>(createRepCounter(exercise));
   const latestRef = useRef<PoseTelemetry>(initialTelemetry(exercise, "demo"));
@@ -140,6 +144,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
 
     const metrics = computePoseMetrics(landmarks, aspect);
     const evaluation = evaluatePose(currentExercise, metrics, injuryRef.current);
+    const repsBefore = counterRef.current.reps;
     counterRef.current = updateRepCounter(counterRef.current, {
       metrics,
       status: evaluation.status,
@@ -155,8 +160,9 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
       setTelemetry(next);
     }
 
-    // Automatic coaching trigger: the user's own camera only, never the demo figure.
+    // The user's own camera only, never the demo figure: the rep sound and the automatic coaching trigger.
     if (source === "live") {
+      if (counterRef.current.reps > repsBefore) onRepRef.current?.(counterRef.current.reps);
       if (evaluation.measurable && evaluation.status !== "good") {
         if (badSinceRef.current === null) badSinceRef.current = nowMs;
         const sustained = nowMs - badSinceRef.current >= SUSTAINED_DRIFT_MS;

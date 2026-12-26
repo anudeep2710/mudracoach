@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import AppShell, { type AppTab } from "@/components/AppShell";
 import AuthGate from "@/components/AuthGate";
@@ -16,6 +16,7 @@ import { usePoseEngine } from "@/hooks/usePoseEngine";
 import { DEFAULT_LANGUAGE_CODE, getLanguageByCode } from "@/lib/languages";
 import type { ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
+import { playRepChime, primeSound, repSoundEnabled, setRepSoundEnabled } from "@/lib/sound";
 
 const NO_FLAGS: readonly string[] = [];
 
@@ -84,10 +85,31 @@ function Home() {
     [evaluateForm]
   );
 
+  // The rep sound: on until the user turns it off, remembered on this device.
+  const [repSound, setRepSound] = useState(true);
+  const repSoundRef = useRef(true);
+  useEffect(() => {
+    const on = repSoundEnabled();
+    repSoundRef.current = on;
+    setRepSound(on);
+  }, []);
+  const toggleRepSound = useCallback(() => {
+    const on = !repSoundRef.current;
+    repSoundRef.current = on;
+    setRepSound(on);
+    setRepSoundEnabled(on);
+    // Turning it on plays the sound once, so the user hears what a counted rep will sound like.
+    if (on) playRepChime();
+  }, []);
+  const handleRep = useCallback(() => {
+    if (repSoundRef.current) playRepChime();
+  }, []);
+
   const engine = usePoseEngine({
     exercise,
     injuryFlags: user?.injuryFlags ?? NO_FLAGS,
     onSustainedDrift: handleSustainedDrift,
+    onRep: handleRep,
   });
 
   const { telemetry, getSnapshot } = engine;
@@ -214,6 +236,13 @@ function Home() {
           engine={engine}
           coach={coach}
           onCheckForm={handleCheckForm}
+          repSound={repSound}
+          onToggleRepSound={toggleRepSound}
+          onStartCamera={() => {
+            // Starting the camera is a tap, which is what lets the browser play the rep sound later.
+            if (repSoundRef.current) primeSound();
+            void engine.startCamera();
+          }}
           onOpenScan={(scan) => {
             coach.openScan(scan);
             setActiveTab("chart");

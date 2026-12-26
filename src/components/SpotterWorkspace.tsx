@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Mic, Play, RefreshCw, Square, Volume2, Wind } from "lucide-react";
+import { Camera, Mic, Play, RefreshCw, Square, Volume2, VolumeX, Wind } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import TodayPanel from "@/components/TodayPanel";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
@@ -21,6 +21,10 @@ interface SpotterWorkspaceProps {
   engine: UsePoseEngineResult;
   coach: UseCoachResult;
   onCheckForm: () => void;
+  /** Whether a short sound plays each time a rep is counted. */
+  repSound: boolean;
+  onToggleRepSound: () => void;
+  onStartCamera: () => void;
   /** Opens a saved scan on the Scan tab. */
   onOpenScan: (scan: DocumentScan) => void;
 }
@@ -34,6 +38,9 @@ export default function SpotterWorkspace({
   engine,
   coach,
   onCheckForm,
+  repSound,
+  onToggleRepSound,
+  onStartCamera,
   onOpenScan,
 }: SpotterWorkspaceProps) {
   const [recording, setRecording] = useState(false);
@@ -310,6 +317,16 @@ export default function SpotterWorkspace({
               </div>
 
               <div className="pointer-events-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleRepSound}
+                  className="btn btn-stage btn-sm btn-square"
+                  aria-pressed={repSound}
+                  aria-label="Rep sound"
+                  title={repSound ? "Rep sound is on: a short sound plays for each counted rep" : "Rep sound is off"}
+                >
+                  {repSound ? <Volume2 /> : <VolumeX />}
+                </button>
                 {engine.camera === "on" && (
                   <button
                     type="button"
@@ -324,7 +341,7 @@ export default function SpotterWorkspace({
                 {engine.camera === "off" ? (
                   <button
                     type="button"
-                    onClick={() => void engine.startCamera()}
+                    onClick={onStartCamera}
                     className="btn btn-stage btn-sm"
                     aria-label="Start camera"
                   >
