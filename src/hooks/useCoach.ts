@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
+import { condenseDocumentText } from "@/lib/docCondense";
 import type { IndianLanguage } from "@/lib/languages";
 import { CUE_TEXT_EN, nativeCueFor, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
@@ -25,6 +26,11 @@ import type {
   VoiceLog,
   WorkoutSession,
 } from "@/lib/types";
+
+// How much of a scanned document each request carries. Kept in step with the caps in lib/api.ts
+// (and the routes behind them): 6000 for the coach chat, 2000 for the Prism form check.
+const CHAT_DOC_CONTEXT_CHARS = 6000;
+const PRISM_DOC_CONTEXT_CHARS = 2000;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -553,11 +559,20 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         const currentExercise = pose?.exercise ?? exerciseRef.current;
         const userNote = (opts.userNote ?? "").trim();
         const doc = documentRef.current;
-        const documentContext = doc?.extractedText ? `${doc.title}: ${doc.extractedText}` : "";
+        // The coach reads only a few thousand characters of a scan, so it gets the lines that matter
+        // (results, flags, instructions) instead of the first page of letterhead.
+        const docTitle = doc ? doc.title.slice(0, 80) : "";
+        const docContextFor = (limit: number) =>
+          doc?.extractedText ? `${docTitle}: ${condenseDocumentText(doc.extractedText, limit - docTitle.length - 2)}` : "";
         const angles = anglesForPrism(pose);
 
         // 1. Sarvam Prism
-        const prismRes = await api.sarvamPrism({ exercise: currentExercise, ...angles, userNote, documentContext });
+        const prismRes = await api.sarvamPrism({
+          exercise: currentExercise,
+          ...angles,
+          userNote,
+          documentContext: docContextFor(PRISM_DOC_CONTEXT_CHARS),
+        });
         if (!prismRes.ok) {
           setNotice({ kind: "error", text: `Form check failed: ${prismRes.error}` });
           return;
@@ -594,7 +609,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           languageCode: lang.code,
           exercise: currentExercise,
           poseContext,
-          documentContext,
+          documentContext: docContextFor(CHAT_DOC_CONTEXT_CHARS),
         });
         let coachView: CoachView | null = null;
         if (chatRes.ok) {

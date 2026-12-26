@@ -106,7 +106,8 @@ export async function POST(req: NextRequest) {
     const exercise = clip(body.exercise, 80) || "Squat";
     const message = clip(body.message, 2000);
     const poseContext = clip(body.poseContext, 600);
-    const documentContext = clip(body.documentContext, 3000);
+    // Room for the condensed results of a long lab report (see lib/docCondense).
+    const documentContext = clip(body.documentContext, 6000);
     // The request's `mode` picks the persona; it is unrelated to the envelope's live/preview `mode`.
     const parents = body.mode === "parents";
 

@@ -652,7 +652,7 @@ export async function sarvamChat(req: ChatRequest): Promise<SarvamResult<ChatDat
       ...(req.languageCode ? { languageCode: req.languageCode } : {}),
       ...(req.exercise ? { exercise: clip(req.exercise, 80) } : {}),
       poseContext: clip(req.poseContext ?? "", 600),
-      documentContext: clip(req.documentContext ?? "", 3000),
+      documentContext: clip(req.documentContext ?? "", 6000),
       ...(req.persona === "parents" ? { mode: "parents" } : {}),
     })
   );

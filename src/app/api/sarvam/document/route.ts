@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { cleanDocumentText, extractDocumentText } from "@/lib/docCondense";
 import { assertSameOrigin, handle, requireUser } from "@/lib/http";
 import {
   badRequest,
@@ -42,7 +43,8 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel rejects request bodies a
 const POLL_DEADLINE_MS = 40000; // stop polling well before maxDuration
 const TOTAL_BUDGET_MS = 56000; // everything, including the final results fetch, must end before 60 s
 const POLL_INTERVAL_MS = 1500;
-const MAX_TEXT_CHARS = 8000;
+// Same cap as a saved scan (see api/scans).
+const MAX_TEXT_CHARS = 20000;
 
 interface DocumentData {
   title: string;
@@ -58,58 +60,6 @@ interface DocumentData {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Text of one page's blocks, in reading order when the blocks carry one. */
-function blockText(blocks: unknown[]): string {
-  const order = (b: unknown) => (isRecord(b) && typeof b.reading_order === "number" ? b.reading_order : Number.MAX_SAFE_INTEGER);
-  return [...blocks]
-    .sort((x, y) => order(x) - order(y))
-    .map((b) => {
-      if (!isRecord(b)) return "";
-      if (typeof b.text === "string") return b.text;
-      if (typeof b.content === "string") return b.content;
-      if (typeof b.markdown === "string") return b.markdown;
-      return "";
-    })
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .join("\n");
-}
-
-function pagesText(pages: unknown[]): string {
-  return pages
-    .map((p) => {
-      if (!isRecord(p)) return "";
-      if (typeof p.markdown === "string") return p.markdown;
-      if (typeof p.text === "string") return p.text;
-      return Array.isArray(p.blocks) ? blockText(p.blocks as unknown[]) : "";
-    })
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-/**
- * Pulls human-readable text out of a Document AI result. Returns "" when no text is found (never raw JSON).
- * The live API answers `{ documents: [{ pages: [{ blocks: [{ text, reading_order }] }] }] }`; the flatter
- * shapes (top-level markdown / text / pages / blocks) are still accepted.
- */
-function extractReadableText(result: unknown): string {
-  if (typeof result === "string") return result;
-  if (!isRecord(result)) return "";
-  if (typeof result.markdown === "string") return result.markdown;
-  if (typeof result.text === "string") return result.text;
-  if (Array.isArray(result.documents)) {
-    const fromDocuments = (result.documents as unknown[])
-      .map((d) => extractReadableText(d).trim())
-      .filter(Boolean)
-      .join("\n\n");
-    if (fromDocuments) return fromDocuments;
-  }
-  if (Array.isArray(result.pages)) return pagesText(result.pages as unknown[]);
-  if (Array.isArray(result.blocks)) return blockText(result.blocks as unknown[]);
-  return "";
 }
 
 // Built-in sample documents so the scanner can be tried without uploading anything.
@@ -265,7 +215,7 @@ export async function POST(req: NextRequest) {
 
       if (!jobId) {
         // Some responses carry the parsed text directly instead of a job id.
-        const immediate = extractReadableText(jobData).trim();
+        const immediate = extractDocumentText(jobData).trim();
         if (!immediate) return preview("Sarvam Document AI did not return a valid job id or readable text for this file.");
         return live(immediate);
       }
@@ -308,7 +258,12 @@ export async function POST(req: NextRequest) {
 
       const contentType = resultsRes.headers.get("content-type") ?? "";
       const results: unknown = contentType.includes("json") ? await resultsRes.json() : await resultsRes.text();
-      const extractedText = extractReadableText(results).trim();
+      let extractedText = extractDocumentText(results).trim();
+      // Too long to return whole: leave out page headers, footers and logos, then repeated lines and
+      // boilerplate, so the cut below removes as little real content as possible.
+      if (extractedText.length > MAX_TEXT_CHARS) {
+        extractedText = cleanDocumentText(extractDocumentText(results, { skipPageFurniture: true })).trim() || extractedText;
+      }
       if (!extractedText) {
         return preview("Sarvam Document AI finished, but no readable text was found in this file.", jobId);
       }
