@@ -26,6 +26,13 @@ export const HOLD_GRACE_MS = 1500;
 /** Longest gap between frames that still counts as held time (covers a hidden tab). */
 export const HOLD_MAX_FRAME_GAP_MS = 1000;
 
+/**
+ * A rep counts only when its lower part lasted at least this long. A real rep spends far longer than this
+ * below the "down" angle (a very fast one-second squat spends about 0.6 s there), while a joint that is
+ * hidden for a few frames and read at a wrong angle is back within a fraction of that.
+ */
+export const MIN_REP_DOWN_MS = 350;
+
 export type RepPhase = "up" | "down";
 
 export interface RepSnapshot {
@@ -45,6 +52,8 @@ export interface RepCounterState {
   bestHoldMs: number;
   lastTimestampMs: number | null;
   badSinceMs: number | null;
+  /** When the rep in progress went below its "down" mark; null while up. */
+  downSinceMs: number | null;
   /** Running extremes of the rep in progress. */
   currentBottom: number | null;
   currentMinBack: number | null;
@@ -69,10 +78,16 @@ export function createRepCounter(exercise: ExerciseName): RepCounterState {
     bestHoldMs: 0,
     lastTimestampMs: null,
     badSinceMs: null,
+    downSinceMs: null,
     currentBottom: null,
     currentMinBack: null,
     lastRep: null,
   };
+}
+
+/** True when the rep in progress has been down long enough to be a real movement, not a flicker. */
+function longEnough(state: RepCounterState, nowMs: number): boolean {
+  return state.downSinceMs !== null && nowMs - state.downSinceMs >= MIN_REP_DOWN_MS;
 }
 
 export function holdSeconds(state: RepCounterState): number {
@@ -97,17 +112,20 @@ function stepDownUp(
   if (value === null) return state;
 
   if (state.phase === "up") {
-    if (value < down) return { ...state, phase: "down", currentBottom: value, currentMinBack: backAngle };
+    if (value < down) return { ...state, phase: "down", downSinceMs: nowMs, currentBottom: value, currentMinBack: backAngle };
     return state;
   }
 
   // phase === "down"
   if (value > up) {
+    // Back up too soon to have been a rep: drop it without counting.
+    if (!longEnough(state, nowMs)) return { ...state, phase: "up", downSinceMs: null, currentBottom: null, currentMinBack: null };
     return {
       ...state,
       phase: "up",
       reps: state.reps + 1,
       lastRep: { bottomAngle: state.currentBottom, minBackAngle: state.currentMinBack, atMs: nowMs },
+      downSinceMs: null,
       currentBottom: null,
       currentMinBack: null,
     };
@@ -124,13 +142,20 @@ function stepSurya(state: RepCounterState, m: PoseMetrics, nowMs: number): RepCo
 
   // "down" here means: has been on the floor since last standing.
   if (state.phase === "up") {
-    if (m.bodyInclination < SURYA_FLOOR_INCLINATION) return { ...state, phase: "down" };
+    if (m.bodyInclination < SURYA_FLOOR_INCLINATION) return { ...state, phase: "down", downSinceMs: nowMs };
     return state;
   }
   const standing =
     m.bodyInclination > SURYA_STAND_INCLINATION && m.torsoLean !== null && m.torsoLean < SURYA_STAND_MAX_LEAN;
   if (standing) {
-    return { ...state, phase: "up", reps: state.reps + 1, lastRep: { bottomAngle: null, minBackAngle: null, atMs: nowMs } };
+    if (!longEnough(state, nowMs)) return { ...state, phase: "up", downSinceMs: null };
+    return {
+      ...state,
+      phase: "up",
+      reps: state.reps + 1,
+      downSinceMs: null,
+      lastRep: { bottomAngle: null, minBackAngle: null, atMs: nowMs },
+    };
   }
   return state;
 }
@@ -165,7 +190,7 @@ export function updateRepCounter(state: RepCounterState, input: RepCounterInput)
       case "Pushup": {
         const horizontal = m.bodyInclination !== null && m.bodyInclination <= PUSHUP_MAX_INCLINATION;
         // Standing up mid-rep abandons the rep instead of counting it.
-        if (!horizontal) next = state.phase === "down" ? { ...state, phase: "up", currentBottom: null, currentMinBack: null } : state;
+        if (!horizontal) next = state.phase === "down" ? { ...state, phase: "up", downSinceMs: null, currentBottom: null, currentMinBack: null } : state;
         else next = stepDownUp(state, m.elbowAngle, m.backAngle, PUSHUP_DOWN_ELBOW, PUSHUP_UP_ELBOW, input.nowMs);
         break;
       }
