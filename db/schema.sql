@@ -71,10 +71,14 @@ CREATE TABLE IF NOT EXISTS document_scans (
   extracted_text TEXT NOT NULL,
   red_flags      JSONB NOT NULL DEFAULT '[]'::jsonb,
   guidance       JSONB NOT NULL DEFAULT '[]'::jsonb,
+  insights       JSONB,
   language_code  TEXT NOT NULL DEFAULT 'hi-IN',
   mode           TEXT NOT NULL DEFAULT 'preview',
   created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Added after the first release: the checked results of a lab report, so a saved scan can be opened again.
+ALTER TABLE document_scans ADD COLUMN IF NOT EXISTS insights JSONB;
 
 CREATE TABLE IF NOT EXISTS voice_logs (
   id             UUID PRIMARY KEY,

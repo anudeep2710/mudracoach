@@ -1,3 +1,4 @@
+import type { ReportInsights } from "./labInsights";
 // Shared MudraCoach v2 types (used by the repository, API routes, and later the frontend).
 
 /** "live" = produced by a real Sarvam API call. "preview" = local fallback, never a real model output. */
@@ -106,6 +107,8 @@ export interface DocumentScan {
   extractedText: string;
   redFlags: string[];
   guidance: string[];
+  /** The checked results and suggestions of a lab report, so the scan can be opened again. Null for other documents and older scans. */
+  insights: ReportInsights | null;
   languageCode: string;
   mode: RecordMode;
   createdAt: string;

@@ -219,10 +219,17 @@ function toScan(raw: unknown): DocumentScan | null {
     extractedText: str(raw.extractedText),
     redFlags: strArray(raw.redFlags),
     guidance: strArray(raw.guidance),
+    insights: scanInsights(raw.insights),
     languageCode: str(raw.languageCode, "hi-IN"),
     mode: mode(raw.mode),
     createdAt: str(raw.createdAt),
   };
+}
+
+function scanInsights(raw: unknown): ReportInsights | null {
+  if (!isRecord(raw)) return null;
+  const insights = normalizeInsights(raw);
+  return insights.results.length > 0 ? insights : null;
 }
 
 function toLog(raw: unknown): VoiceLog | null {
@@ -475,6 +482,8 @@ export interface NewScanInput {
   docType?: string;
   redFlags?: string[];
   guidance?: string[];
+  /** A lab report's checked results and suggestions, kept so the scan can be opened again. */
+  insights?: ReportInsights | null;
   languageCode?: string;
   mode: RecordMode;
 }
@@ -507,6 +516,7 @@ export async function createScan(input: NewScanInput): Promise<ApiResult<{ scan:
       ...(docType ? { docType } : {}),
       redFlags: clipList(input.redFlags),
       guidance: clipList(input.guidance),
+      ...(input.insights && input.insights.results.length > 0 ? { insights: input.insights } : {}),
       ...(input.languageCode ? { languageCode: input.languageCode } : {}),
       mode: input.mode,
     })

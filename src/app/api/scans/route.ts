@@ -12,11 +12,12 @@ import {
   readJsonBody,
   requireUser,
 } from "@/lib/http";
+import { normalizeInsights } from "@/lib/labInsights";
 import { getRepository } from "@/lib/repository";
 
 export const dynamic = "force-dynamic";
 
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 192 * 1024;
 const MAX_TEXT_CHARS = 20000;
 
 // GET /api/scans?limit=50 -> { scans }   (signed-in user's own scans only)
@@ -28,8 +29,8 @@ export async function GET(req: NextRequest) {
   });
 }
 
-// POST /api/scans  { title, extractedText, docType?, redFlags?, guidance?, languageCode?, mode? }
-// Caps: 64 KB body, 20,000 chars of text, 20 red flags / guidance items of 500 chars each.
+// POST /api/scans  { title, extractedText, docType?, redFlags?, guidance?, insights?, languageCode?, mode? }
+// Caps: 192 KB body, 20,000 chars of text, 20 red flags / guidance items of 500 chars each.
 export async function POST(req: NextRequest) {
   return handle(async () => {
     assertSameOrigin(req);
@@ -56,12 +57,18 @@ export async function POST(req: NextRequest) {
     const guidance = body.guidance === undefined ? [] : asStringArray(body.guidance, 20, 500);
     if (!guidance) throw new HttpError(400, "guidance must be an array of up to 20 strings (max 500 chars each).");
 
+    // Lab report results are re-read through the same defensive parser the screen uses: unknown fields are
+    // dropped, lengths are capped, and a reference link is kept only when it is on medlineplus.gov.
+    const parsedInsights = body.insights && typeof body.insights === "object" ? normalizeInsights(body.insights) : null;
+    const insights = parsedInsights && parsedInsights.results.length > 0 ? parsedInsights : null;
+
     const scan = await getRepository().createDocumentScan(user.id, {
       docType,
       title,
       extractedText,
       redFlags,
       guidance,
+      insights,
       languageCode: asLanguage(body.languageCode, user.preferredLanguage),
       mode: asMode(body.mode),
     });

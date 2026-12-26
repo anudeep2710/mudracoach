@@ -9,6 +9,8 @@ interface ReportDashboardProps {
   insights: ReportInsights | null;
   note: string | null;
   languageName: string;
+  /** True for an older saved scan that kept only its out-of-range results: totals are not shown. */
+  partial?: boolean;
 }
 
 // Status is carried by a dot plus a word, never by colour alone. Text stays in the text inks.
@@ -241,7 +243,7 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
 }
 
 /** Checked results and suggestions for a scanned lab report. */
-export default function ReportDashboard({ state, insights, note, languageName }: ReportDashboardProps) {
+export default function ReportDashboard({ state, insights, note, languageName, partial = false }: ReportDashboardProps) {
   if (state === "loading") {
     return (
       <div role="status" className="space-y-3" aria-label="Checking the results and preparing your suggestions">
@@ -271,7 +273,17 @@ export default function ReportDashboard({ state, insights, note, languageName }:
 
   return (
     <div className="space-y-7">
-      <Overview inRange={inRange} outside={flagged.length} unread={unread} />
+      {partial ? (
+        <div className="space-y-2">
+          <p className="text-[15px] text-ink">
+            <span className="text-3xl font-medium tabular-nums">{flagged.length}</span>
+            <span className="text-ink-2"> {flagged.length === 1 ? "result was" : "results were"} outside the printed range</span>
+          </p>
+          {note && <p className="text-[13px] text-ink-2">{note}</p>}
+        </div>
+      ) : (
+        <Overview inRange={inRange} outside={flagged.length} unread={unread} />
+      )}
 
       <div className="grid items-start gap-7 xl:grid-cols-12 xl:gap-8">
         {/* Results */}
@@ -289,7 +301,7 @@ export default function ReportDashboard({ state, insights, note, languageName }:
             )}
           </section>
 
-          <details>
+          <details hidden={partial}>
             <summary className="cursor-pointer text-sm font-medium text-ink">All {insights.results.length} checked results</summary>
             <ul className="mt-2 divide-y divide-line border-y border-line">
               {insights.results.map((r, idx) => (
@@ -310,7 +322,7 @@ export default function ReportDashboard({ state, insights, note, languageName }:
           {hasSuggestions ? (
             <Suggestions insights={insights} languageName={languageName} />
           ) : (
-            note && <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
+            note && !partial && <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
           )}
           <p className="well flex items-start gap-2 px-4 py-3 text-[13px] text-ink-2">
             <HeartPulse className="mt-0.5 shrink-0 text-ink-3" />

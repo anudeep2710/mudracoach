@@ -379,3 +379,29 @@ export function normalizeInsights(data: unknown): ReportInsights {
     askDoctor: suggestionList(d.askDoctor).map((x) => x.text).slice(0, 4),
   };
 }
+
+/**
+ * Rebuilds what can be shown for a scan saved before full results were kept: its out-of-range results and
+ * its suggestions, read back from the summary lines written by scanRecordFields. In-range results were not
+ * saved for those scans. Returns null when the lines are not from a lab report.
+ */
+export function insightsFromRecord(redFlags: string[], guidance: string[]): ReportInsights | null {
+  const results: LabResult[] = [];
+  for (const line of redFlags) {
+    const m = /^(.+): ([^\s,]+)(?: ([^,]*))?, (low|high)(?: \(range (.+)\))?$/.exec(line.trim());
+    if (!m || !/\d/.test(m[2])) continue;
+    results.push({ test: m[1].slice(0, 80), value: m[2].slice(0, 20), unit: (m[3] ?? "").slice(0, 20), range: (m[5] ?? "").slice(0, 80), status: m[4] as LabStatus, statusSource: "none" });
+  }
+  if (results.length === 0) return null;
+  const pick = (label: string): Suggestion[] =>
+    guidance.filter((g) => g.startsWith(label + ": ")).map((g) => ({ text: g.slice(label.length + 2), basedOn: "" }));
+  return {
+    results,
+    droppedRows: 0,
+    summary: "",
+    improve: pick("Improve"),
+    exercises: pick("Exercise"),
+    tips: pick("Tip"),
+    askDoctor: pick("Ask your doctor").map((s) => s.text),
+  };
+}

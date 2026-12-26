@@ -71,6 +71,7 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
   const handleDeleteScan = async (id: string) => {
     const res = await api.deleteScan(id);
     if (res.ok) {
+      coach.closeScan(id);
       await coach.loadHistory();
     }
   };
@@ -97,8 +98,20 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
     }
   };
 
+  const savedOn = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const reportTop = useRef<HTMLDivElement>(null);
+  const openSaved = (scan: (typeof coach.scans)[number]) => {
+    setConfirmation(null);
+    setSaveError(null);
+    coach.openScan(scan);
+    // The list sits below the report, so bring the opened report into view.
+    requestAnimationFrame(() => reportTop.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
+
   const docState = !doc
     ? null
+    : doc.savedAt
+    ? { tone: "ok", label: `Saved scan · ${savedOn(doc.savedAt)}` }
     : doc.parsed
     ? { tone: "ok", label: "Parsed with Document AI" }
     : { tone: undefined, label: "Not parsed yet" };
@@ -254,7 +267,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
         </div>
 
         {/* Open document and saved scans */}
-        <div className={hasDoc ? "space-y-6 lg:col-span-12" : "space-y-6 lg:col-span-7"}>
+        <div ref={reportTop} className={`scroll-mt-6 ${hasDoc ? "space-y-6 lg:col-span-12" : "space-y-6 lg:col-span-7"}`}>
           {doc && docState ? (
             <section className="card space-y-5 p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -338,6 +351,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       insights={doc.insights}
                       note={doc.insightsNote}
                       languageName={language.name}
+                      partial={Boolean(doc.savedAt && doc.insightsNote)}
                     />
                   )}
 
@@ -375,22 +389,39 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
               <h2 className="section-title">Saved scans</h2>
               <span className="meta">{coach.scans.length}</span>
             </div>
+            {coach.scans.length > 0 && (
+              <p className="mt-1 text-[13px] text-ink-2">Open a scan to see its results again. Nothing is uploaded or read again.</p>
+            )}
             {coach.scans.length === 0 ? (
               <p className="mt-2 text-[13px] text-ink-3">No saved scans yet</p>
             ) : (
               <div className="mt-2 divide-y divide-line">
-                {coach.scans.map((scan) => (
-                  <div key={scan.id} className="flex items-start justify-between gap-3 py-3">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-ink">{scan.title}</div>
-                      <p className="mt-0.5 text-[13px] text-ink-2">
-                        {DOC_TYPES.find((t) => t.value === scan.docType)?.label ?? "Document"}
-                        {scan.mode !== "live" && " · Sample"}
-                        {" · "}
-                        {new Date(scan.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
-                        {scan.redFlags.length > 0 && ` · ${scan.redFlags.length} outside range`}
-                      </p>
-                    </div>
+                {coach.scans.map((scan) => {
+                  const isOpen = doc?.scanId === scan.id;
+                  return (
+                  <div key={scan.id} className="flex items-center justify-between gap-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => openSaved(scan)}
+                      aria-current={isOpen ? "true" : undefined}
+                      title="Open this scan"
+                      className="group -mx-2 flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-ink">{scan.title}</span>
+                        <span className="mt-0.5 block text-[13px] text-ink-2">
+                          {DOC_TYPES.find((t) => t.value === scan.docType)?.label ?? "Document"}
+                          {scan.mode !== "live" && " · Sample"}
+                          {" · "}
+                          {savedOn(scan.createdAt)}
+                          {scan.redFlags.length > 0 &&
+                            ` · ${scan.redFlags.length} ${scan.insights || scan.docType === "blood_report" ? "outside range" : "flagged"}`}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[13px] font-medium text-ink-2 group-hover:text-ink">
+                        {isOpen ? "Open now" : "Open"}
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleDeleteScan(scan.id)}
@@ -401,7 +432,8 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       <Trash2 />
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { condenseDocumentText } from "@/lib/docCondense";
-import { looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
+import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
 import type { IndianLanguage } from "@/lib/languages";
 import { CUE_TEXT_EN, nativeCueFor, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
@@ -115,6 +115,9 @@ export interface DocumentView extends api.DocumentData {
   insightsState: "none" | "loading" | "ready" | "unavailable";
   insights: ReportInsights | null;
   insightsNote: string | null;
+  /** Set when this view was opened from the saved scans list: that scan's id and date. */
+  scanId?: string;
+  savedAt?: string;
 }
 
 export interface LogEntry {
@@ -215,6 +218,10 @@ export interface UseCoachResult {
   saveSession: () => Promise<boolean>;
   loadHistory: () => Promise<void>;
   clearDocument: () => void;
+  /** Opens a saved scan again without uploading it. */
+  openScan: (scan: DocumentScan) => void;
+  /** Closes the open report if it is the saved scan with this id. */
+  closeScan: (id: string) => void;
   clearNotice: () => void;
 }
 
@@ -858,11 +865,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             docType,
             redFlags: record.redFlags.length ? record.redFlags : res.data.redFlags,
             guidance: record.guidance.length ? record.guidance : res.data.guidance,
+            insights: view.insights,
             languageCode: languageRef.current.code,
             mode: res.mode,
           });
           if (saved.ok) {
-            view = { ...view, saved: true };
+            view = { ...view, saved: true, scanId: saved.data.scan.id };
             setScans((prev) => [saved.data.scan, ...prev]);
             notes.push("Scan saved to your history.");
           } else {
@@ -906,6 +914,36 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   );
 
   const clearDocument = useCallback(() => setDocument(null), []);
+
+  /** Closes the open report only if it is this saved scan (checked at the time it runs, not when it was asked). */
+  const closeScan = useCallback((id: string) => setDocument((prev) => (prev?.scanId === id ? null : prev)), []);
+
+  /** Shows a saved scan again from what was stored. Nothing is uploaded and no AI call is made. */
+  const openScan = useCallback((scan: DocumentScan) => {
+    const full = scan.insights;
+    const rebuilt = full ? null : insightsFromRecord(scan.redFlags, scan.guidance);
+    const insights = full ?? rebuilt;
+    setDocument({
+      title: scan.title,
+      extractedText: scan.extractedText,
+      // A lab report shows its results on the dashboard; the summary lines would only repeat them.
+      redFlags: insights ? [] : scan.redFlags,
+      guidance: insights ? [] : scan.guidance,
+      parsed: scan.mode === "live",
+      source: "upload",
+      jobId: null,
+      mode: scan.mode,
+      reason: null,
+      docType: scan.docType,
+      saved: true,
+      syncedToProfile: false,
+      insightsState: insights ? "ready" : "none",
+      insights,
+      insightsNote: rebuilt ? "This scan was saved before full results were kept, so only its out-of-range results are shown." : null,
+      scanId: scan.id,
+      savedAt: scan.createdAt,
+    });
+  }, []);
 
   // --- translate (Mayura) ---------------------------------------------------
 
@@ -1014,6 +1052,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     saveSession,
     loadHistory,
     clearDocument,
+    openScan,
+    closeScan,
     clearNotice,
   };
 }

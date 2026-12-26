@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { isNeonConfigured, query } from "@/lib/db";
+import { normalizeInsights, type ReportInsights } from "@/lib/labInsights";
 import type {
   DocumentScan,
   NewDocumentScan,
@@ -219,10 +220,26 @@ function mapScan(r: Row): DocumentScan {
     extractedText: str(r.extracted_text),
     redFlags: stringArray(r.red_flags),
     guidance: stringArray(r.guidance),
+    insights: storedInsights(r.insights),
     languageCode: str(r.language_code, "hi-IN"),
     mode: mode(r.mode),
     createdAt: iso(r.created_at),
   };
+}
+
+/** The saved results of a lab report, or null (no column yet, nothing saved, or nothing readable). */
+function storedInsights(raw: unknown): ReportInsights | null {
+  if (!raw || typeof raw !== "object") return null;
+  const insights = normalizeInsights(raw);
+  return insights.results.length > 0 ? insights : null;
+}
+
+// document_scans.insights was added after the first release. Until that column exists in a database,
+// scans are saved without it and still open with their out-of-range results (see insightsFromRecord).
+let insightsColumnMissing = false;
+
+function isMissingColumn(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "42703";
 }
 
 function mapLog(r: Row): VoiceLog {
@@ -426,22 +443,38 @@ const neonRepository: Repository = {
   },
 
   async createDocumentScan(userId, input) {
+    const values = [
+      randomUUID(),
+      userId,
+      input.docType,
+      input.title,
+      input.extractedText,
+      JSON.stringify(input.redFlags),
+      JSON.stringify(input.guidance),
+      input.languageCode,
+      input.mode,
+    ];
+    if (input.insights && !insightsColumnMissing) {
+      try {
+        const rows = await query<Row>(
+          `INSERT INTO document_scans
+             (id, user_id, doc_type, title, extracted_text, red_flags, guidance, language_code, mode, insights)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10::jsonb)
+           RETURNING *`,
+          [...values, JSON.stringify(input.insights)]
+        );
+        return mapScan(rows[0]);
+      } catch (err) {
+        if (!isMissingColumn(err)) throw err;
+        insightsColumnMissing = true;
+      }
+    }
     const rows = await query<Row>(
       `INSERT INTO document_scans
          (id, user_id, doc_type, title, extracted_text, red_flags, guidance, language_code, mode)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
        RETURNING *`,
-      [
-        randomUUID(),
-        userId,
-        input.docType,
-        input.title,
-        input.extractedText,
-        JSON.stringify(input.redFlags),
-        JSON.stringify(input.guidance),
-        input.languageCode,
-        input.mode,
-      ]
+      values
     );
     return mapScan(rows[0]);
   },
@@ -754,6 +787,7 @@ const memoryRepository: Repository = {
       extractedText: input.extractedText,
       redFlags: [...input.redFlags],
       guidance: [...input.guidance],
+      insights: input.insights,
       languageCode: input.languageCode,
       mode: input.mode,
       createdAt: new Date().toISOString(),
