@@ -98,7 +98,7 @@ export default function ProfileWorkspace({
   };
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="flex size-12 items-center justify-center rounded-xl bg-ink text-base font-medium text-white">
@@ -178,200 +178,217 @@ export default function ProfileWorkspace({
         </form>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
-        <section className="card space-y-4 p-5">
-          <div>
-            <h2 className="section-title">Areas to keep in mind</h2>
-            <p className="text-[13px] text-ink-2">
-              Select any areas you want Spotter to consider when giving cues.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {INJURY_OPTIONS.map((flag) => {
-              const selected = injuryFlags.includes(flag);
-              return (
-                <button
-                  key={flag}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => toggleInjury(flag)}
-                  className="chip"
+      <form onSubmit={handleSave} className="grid items-start gap-6 lg:grid-cols-12">
+        {/* Left: who you are and how you train */}
+        <div className="space-y-6 lg:col-span-7">
+          <section className="card space-y-4 p-5">
+            <div>
+              <h2 className="section-title">About you</h2>
+              <p className="text-[13px] text-ink-2">Used to size advice to your body. Age, height and weight are optional.</p>
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-name">
+                Display name
+              </label>
+              <input
+                id="prof-name"
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="field"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="label" htmlFor="prof-age">
+                  Age
+                </label>
+                <input
+                  id="prof-age"
+                  type="number"
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  placeholder="e.g. 28"
+                  className="field figure font-normal"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="label" htmlFor="prof-height">
+                  Height, cm
+                </label>
+                <input
+                  id="prof-height"
+                  type="number"
+                  value={heightCm}
+                  onChange={(e) => setHeightCm(e.target.value)}
+                  placeholder="e.g. 170"
+                  className="field figure font-normal"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="label" htmlFor="prof-weight">
+                  Weight, kg
+                </label>
+                <input
+                  id="prof-weight"
+                  type="number"
+                  value={weightKg}
+                  onChange={(e) => setWeightKg(e.target.value)}
+                  placeholder="e.g. 65"
+                  className="field figure font-normal"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="card space-y-4 p-5">
+            <div>
+              <h2 className="section-title">Training</h2>
+              <p className="text-[13px] text-ink-2">Your goal, level and where you train shape every suggestion.</p>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="label" htmlFor="prof-goal">
+                  Primary goal
+                </label>
+                <select
+                  id="prof-goal"
+                  value={fitnessGoal}
+                  onChange={(e) => setFitnessGoal(e.target.value)}
+                  className="field"
                 >
-                  {selected && <Check className="text-accent-ink" />}
-                  {sentenceCase(flag)}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-physio">
-              Notes from your physio or doctor (optional)
-            </label>
-            <textarea
-              id="prof-physio"
-              rows={2}
-              value={activePhysioNote}
-              onChange={(e) => setActivePhysioNote(e.target.value)}
-              className="field"
-            />
-          </div>
-        </section>
-
-        <section className="card grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-name">
-              Display name
-            </label>
-            <input
-              id="prof-name"
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="field"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-lang">
-              Coaching language
-            </label>
-            <select
-              id="prof-lang"
-              value={preferredLanguage}
-              onChange={(e) => setPreferredLanguage(e.target.value)}
-              className="field"
-            >
-              {INDIAN_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code} lang={langTag(l.code)}>
-                  {l.nativeName} ({l.name})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-tone">
-              Coaching style
-            </label>
-            <select
-              id="prof-tone"
-              value={coachingTone}
-              onChange={(e) => setCoachingTone(e.target.value)}
-              className="field"
-            >
-              {TONE_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-setting">
-              Where you train
-            </label>
-            <select
-              id="prof-setting"
-              value={workoutSetting}
-              onChange={(e) => setWorkoutSetting(e.target.value)}
-              className="field"
-            >
-              {SETTING_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-goal">
-              Primary goal
-            </label>
-            <select
-              id="prof-goal"
-              value={fitnessGoal}
-              onChange={(e) => setFitnessGoal(e.target.value)}
-              className="field"
-            >
-              <option value="build_strength">Build strength</option>
-              <option value="lose_fat">Lose fat</option>
-              <option value="improve_mobility">Fix posture and mobility</option>
-              <option value="rehab_recovery">Injury rehab</option>
-              <option value="general_fitness">General fitness</option>
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="label" htmlFor="prof-diet">
-              Food preferences
-            </label>
-            <select
-              id="prof-diet"
-              value={dietPreference}
-              onChange={(e) => setDietPreference(e.target.value)}
-              className="field"
-            >
-              {DIET_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 sm:col-span-2">
-            <div className="space-y-1">
-              <label className="label" htmlFor="prof-age">
-                Age
-              </label>
-              <input
-                id="prof-age"
-                type="number"
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-                placeholder="e.g. 28"
-                className="field figure font-normal"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="label" htmlFor="prof-height">
-                Height, cm
-              </label>
-              <input
-                id="prof-height"
-                type="number"
-                value={heightCm}
-                onChange={(e) => setHeightCm(e.target.value)}
-                placeholder="e.g. 170"
-                className="field figure font-normal"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="label" htmlFor="prof-weight">
-                Weight, kg
-              </label>
-              <input
-                id="prof-weight"
-                type="number"
-                value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value)}
-                placeholder="e.g. 65"
-                className="field figure font-normal"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1 sm:col-span-2">
-            <div className="label" id="prof-exp">
-              Experience
-            </div>
-            <div className="seg" role="group" aria-labelledby="prof-exp">
-              {(["beginner", "intermediate", "advanced"] as const).map((lvl) => (
-                <button
-                  key={lvl}
-                  type="button"
-                  aria-pressed={experienceLevel === lvl}
-                  onClick={() => setExperienceLevel(lvl)}
+                  <option value="build_strength">Build strength</option>
+                  <option value="lose_fat">Lose fat</option>
+                  <option value="improve_mobility">Fix posture and mobility</option>
+                  <option value="rehab_recovery">Injury rehab</option>
+                  <option value="general_fitness">General fitness</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="label" htmlFor="prof-setting">
+                  Where you train
+                </label>
+                <select
+                  id="prof-setting"
+                  value={workoutSetting}
+                  onChange={(e) => setWorkoutSetting(e.target.value)}
+                  className="field"
                 >
-                  {sentenceCase(lvl)}
-                </button>
-              ))}
+                  {SETTING_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="label" htmlFor="prof-tone">
+                  Coaching style
+                </label>
+                <select
+                  id="prof-tone"
+                  value={coachingTone}
+                  onChange={(e) => setCoachingTone(e.target.value)}
+                  className="field"
+                >
+                  {TONE_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <div className="label" id="prof-exp">
+                  Experience
+                </div>
+                <div className="seg w-full" role="group" aria-labelledby="prof-exp">
+                  {(["beginner", "intermediate", "advanced"] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      aria-pressed={experienceLevel === lvl}
+                      onClick={() => setExperienceLevel(lvl)}
+                      className="flex-1"
+                    >
+                      {sentenceCase(lvl)}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <div className="flex items-center gap-4">
+        {/* Right: language, food and what to be careful with */}
+        <div className="space-y-6 lg:col-span-5">
+          <section className="card space-y-4 p-5">
+            <div>
+              <h2 className="section-title">Language and food</h2>
+              <p className="text-[13px] text-ink-2">Cues are spoken in this language. Food ideas follow your diet.</p>
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-lang">
+                Coaching language
+              </label>
+              <select
+                id="prof-lang"
+                value={preferredLanguage}
+                onChange={(e) => setPreferredLanguage(e.target.value)}
+                className="field"
+              >
+                {INDIAN_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code} lang={langTag(l.code)}>
+                    {l.nativeName} ({l.name})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-diet">
+                Food preferences
+              </label>
+              <select
+                id="prof-diet"
+                value={dietPreference}
+                onChange={(e) => setDietPreference(e.target.value)}
+                className="field"
+              >
+                {DIET_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </div>
+          </section>
+
+          <section className="card space-y-4 p-5">
+            <div>
+              <h2 className="section-title">Areas to keep in mind</h2>
+              <p className="text-[13px] text-ink-2">Select any areas you want Spotter to consider when giving cues.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {INJURY_OPTIONS.map((flag) => {
+                const selected = injuryFlags.includes(flag);
+                return (
+                  <button
+                    key={flag}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleInjury(flag)}
+                    className="chip"
+                  >
+                    {selected && <Check className="text-accent-ink" />}
+                    {sentenceCase(flag)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor="prof-physio">
+                Notes from your physio or doctor (optional)
+              </label>
+              <textarea
+                id="prof-physio"
+                rows={4}
+                value={activePhysioNote}
+                onChange={(e) => setActivePhysioNote(e.target.value)}
+                className="field"
+              />
+            </div>
+          </section>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 lg:col-span-12">
           <button type="submit" disabled={busy} className="btn btn-primary btn-lg">
             {busy ? "Saving" : "Save profile"}
           </button>
