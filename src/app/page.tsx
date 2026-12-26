@@ -138,28 +138,17 @@ function Home() {
   // Also shown while a signed-in user is being sent on to the page that asked for sign-in.
   if (loading || (user && nextPath)) return <LoadingScreen />;
 
-  // Signed-out -> Editorial Landing Page first, transitioning to Sign Up / Sign In on click
+  // Signed out -> the landing page, which carries the sign-up / sign-in form in its hero
   if (!user) {
-    if (signedOutView === "landing") {
-      return (
-        <LandingPage
-          onStartSignUp={() => showSignedOutView("signup")}
-          onStartSignIn={() => showSignedOutView("signin")}
-        />
-      );
-    }
-
     return (
-      <AuthGate
-        user={null}
+      <LandingPage
+        mode={signedOutView === "signin" ? "signin" : "signup"}
+        authRequested={signedOutView !== "landing"}
+        onModeChange={showSignedOutView}
         busy={auth.busy}
         error={auth.error}
-        tab={signedOutView}
-        onTabChange={(tab) => showSignedOutView(tab, "replace")}
-        onBackToLanding={() => showSignedOutView("landing")}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
-        onUpdateProfile={auth.updateProfile}
         onClearError={auth.clearError}
       />
     );
@@ -173,8 +162,6 @@ function Home() {
         user={user}
         busy={auth.busy}
         error={auth.error}
-        onSignIn={auth.signIn}
-        onSignUp={auth.signUp}
         onUpdateProfile={auth.updateProfile}
         onClearError={auth.clearError}
       />
