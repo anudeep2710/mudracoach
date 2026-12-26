@@ -320,7 +320,7 @@ export default function ProfileWorkspace({
                 type="number"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
-                placeholder="23"
+                placeholder="e.g. 28"
                 className="field figure font-normal"
               />
             </div>
@@ -333,7 +333,7 @@ export default function ProfileWorkspace({
                 type="number"
                 value={heightCm}
                 onChange={(e) => setHeightCm(e.target.value)}
-                placeholder="174"
+                placeholder="e.g. 170"
                 className="field figure font-normal"
               />
             </div>
@@ -346,7 +346,7 @@ export default function ProfileWorkspace({
                 type="number"
                 value={weightKg}
                 onChange={(e) => setWeightKg(e.target.value)}
-                placeholder="70"
+                placeholder="e.g. 65"
                 className="field figure font-normal"
               />
             </div>

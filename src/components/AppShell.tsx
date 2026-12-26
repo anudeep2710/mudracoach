@@ -86,6 +86,13 @@ export default function AppShell({
   const [langModalOpen, setLangModalOpen] = useState(false);
   const isAdmin = Boolean(user.isAdmin);
 
+  // A confirmation clears itself after a few seconds; an error stays until it is dismissed.
+  useEffect(() => {
+    if (!notice || notice.kind === "error") return;
+    const timer = window.setTimeout(onDismissNotice, 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice, onDismissNotice]);
+
   return (
     <div className="flex min-h-dvh flex-col bg-page text-ink lg:flex-row">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-surface focus:p-3">

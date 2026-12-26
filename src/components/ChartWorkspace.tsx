@@ -15,6 +15,12 @@ interface ChartWorkspaceProps {
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
 }
 
+const DOC_TYPES = [
+  { value: "blood_report", label: "Blood report", hint: "Results are checked against their ranges, with food, exercise and health suggestions." },
+  { value: "physio_note", label: "Physio note", hint: "You can review the note and use it to guide your Spotter cues." },
+  { value: "food_label", label: "Food label", hint: "The text is read and saved so your coach can refer to it." },
+] as const;
+
 const ACCEPTED_TYPES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
 
 function formatSize(bytes: number): string {
@@ -32,7 +38,7 @@ function fileProblem(file: File): string | null {
 export default function ChartWorkspace({ language, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const [docType, setDocType] = useState("physio_note");
+  const [docType, setDocType] = useState<string>("blood_report");
   const [confirmation, setConfirmation] = useState<{ doc: UseCoachResult["document"]; originalNote: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -99,7 +105,7 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="page-title">Scan a training document</h1>
+        <h1 className="page-title">Scan a health document</h1>
         <p className="page-sub">
 Upload a PDF or photo. A blood report gets its results checked, with exercise and health suggestions. A physio
           note can be reviewed before it is saved to your profile.
@@ -107,23 +113,9 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
       </div>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        {/* Capture */}
-        <div className="space-y-6 lg:col-span-5">
+        {/* Capture: stays in view on wide screens while a long report scrolls beside it */}
+        <div className="space-y-6 lg:sticky lg:top-8 lg:col-span-5">
           <section className="card space-y-3 p-5">
-            <div className="space-y-1">
-              <label htmlFor="scan-doc-type" className="label">Document type</label>
-              <select
-                id="scan-doc-type"
-                className="field"
-                value={docType}
-                onChange={(e) => setDocType(e.target.value)}
-                disabled={coach.busy.scanning || saving}
-              >
-                <option value="physio_note">Physio note</option>
-                <option value="blood_report">Blood report</option>
-                <option value="food_label">Food label</option>
-              </select>
-            </div>
             <input
               ref={cameraInputRef}
               type="file"
@@ -208,13 +200,24 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   {pickedProblem}
                 </p>
               ) : (
-                <p className="text-[13px] text-ink-2">
-                  Is this the right file? It will be read as a{" "}
-                  <span className="font-medium text-ink">
-                    {docType === "blood_report" ? "blood report" : docType === "food_label" ? "food label" : "physio note"}
-                  </span>
-                  . You can change the document type above.
-                </p>
+                <div className="space-y-1.5">
+                  <span id="scan-doc-type-label" className="label">What is this document?</span>
+                  <div className="seg w-full" role="group" aria-labelledby="scan-doc-type-label">
+                    {DOC_TYPES.map((t) => (
+                      <button
+                        key={t.value}
+                        type="button"
+                        aria-pressed={docType === t.value}
+                        onClick={() => setDocType(t.value)}
+                        disabled={coach.busy.scanning || saving}
+                        className="flex-1"
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[13px] text-ink-2">{DOC_TYPES.find((t) => t.value === docType)?.hint}</p>
+                </div>
               )}
 
               <button
@@ -361,8 +364,13 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   <div key={scan.id} className="flex items-start justify-between gap-3 py-3">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium text-ink">{scan.title}</div>
-                      <p className="meta mt-0.5">{scan.mode === "live" ? "Your upload" : "Sample"}</p>
-                      <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-2">{scan.extractedText}</p>
+                      <p className="mt-0.5 text-[13px] text-ink-2">
+                        {DOC_TYPES.find((t) => t.value === scan.docType)?.label ?? "Document"}
+                        {scan.mode !== "live" && " · Sample"}
+                        {" · "}
+                        {new Date(scan.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                        {scan.redFlags.length > 0 && ` · ${scan.redFlags.length} outside range`}
+                      </p>
                     </div>
                     <button
                       type="button"
