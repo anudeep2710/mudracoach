@@ -210,7 +210,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   {picked ? "Choose a different file" : "Upload a PDF or image"}
                 </button>
                 <p className="text-[13px] text-ink-3 sm:ml-auto">
-                  Scan another document. Up to 4 MB. Nothing is read until you press Submit.
+                  Scan another document. Up to 4 MB. Nothing is read until you press Read this document.
                 </p>
               </>
             ) : (
@@ -225,7 +225,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   {picked ? "Choose a different file" : "Upload a PDF or image, up to 4 MB"}
                 </div>
                 <div className="mt-1 text-[13px] text-ink-3">
-                  Nothing is sent until you press Submit. Files are sent to Sarvam AI for reading; extracted text is saved to your account.
+                  Nothing is sent until you press Read this document. Files are sent to Sarvam AI for reading; extracted text is saved to your account.
                 </div>
               </button>
             )}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, LogOut } from "lucide-react";
 import { DIET_OPTIONS, GOAL_OPTIONS, INJURY_OPTIONS, SETTING_OPTIONS, TONE_OPTIONS } from "@/components/AuthGate";
 import type { AuthActionResult } from "@/hooks/useAuth";
@@ -39,6 +39,11 @@ export default function ProfileWorkspace({
   const [activePhysioNote, setActivePhysioNote] = useState(user.activePhysioNote);
   const [savedToast, setSavedToast] = useState(false);
 
+  // The language can also be changed from the menu while this form is open. Follow it, or Save would undo it.
+  useEffect(() => {
+    setPreferredLanguage(user.preferredLanguage);
+  }, [user.preferredLanguage]);
+
   const toggleInjury = (flag: string) => {
     setInjuryFlags((prev) => (prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]));
   };
@@ -67,6 +72,8 @@ export default function ProfileWorkspace({
       onboardingComplete: true,
     });
     if (res.ok) {
+      // A blank name is not saved, so show the name that was kept.
+      setFullName((name) => name.trim() || user.fullName);
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 3000);
     }
@@ -84,11 +91,11 @@ export default function ProfileWorkspace({
   return (
     <div className="max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-ink text-base font-medium text-white">
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-ink text-base font-medium text-white">
             {initialsOf(user.fullName)}
           </div>
-          <div>
+          <div className="min-w-0 wrap-anywhere">
             <h1 className="page-title">{user.fullName}</h1>
             <p className="mt-1 text-[13px] text-ink-2">{user.email}</p>
           </div>

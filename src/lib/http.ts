@@ -174,10 +174,10 @@ function oneOf(value: unknown, allowed: readonly string[]): string | null {
   return typeof value === "string" && allowed.includes(value) ? value : null;
 }
 
-function optionalInt(value: unknown, min: number, max: number, field: string): number | null {
+function optionalInt(value: unknown, min: number, max: number, label: string, unit = ""): number | null {
   if (value === null) return null; // explicit null clears the field
   const n = asNumber(value, min, max);
-  if (n === null) throw new HttpError(400, `${field} must be a number between ${min} and ${max}, or null.`);
+  if (n === null) throw new HttpError(400, `Your ${label} must be between ${min} and ${max}${unit}.`);
   return Math.round(n);
 }
 
@@ -213,8 +213,8 @@ export function parseProfilePatch(body: Record<string, unknown>): ProfilePatch {
   }
 
   if (body.age !== undefined) patch.age = optionalInt(body.age, 5, 120, "age");
-  if (body.heightCm !== undefined) patch.heightCm = optionalInt(body.heightCm, 50, 260, "heightCm");
-  if (body.weightKg !== undefined) patch.weightKg = optionalInt(body.weightKg, 20, 400, "weightKg");
+  if (body.heightCm !== undefined) patch.heightCm = optionalInt(body.heightCm, 50, 260, "height", " cm");
+  if (body.weightKg !== undefined) patch.weightKg = optionalInt(body.weightKg, 20, 400, "weight", " kg");
 
   if (body.injuryFlags !== undefined) {
     const v = asStringArray(body.injuryFlags, 12, 60);

@@ -590,6 +590,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       return false;
     }
 
+    // An empty set would count as a day trained. Desk posture is held, not repeated, so it never has reps.
+    if (pose.reps === 0 && pose.exercise !== "Desk Posture") {
+      setNotice({ kind: "info", text: "No reps counted yet. Do at least one rep, then save the set." });
+      return false;
+    }
+
     const lastEval = lastEvalRef.current && lastEvalRef.current.exercise === pose.exercise ? lastEvalRef.current : null;
     const usesKnee = pose.exercise === "Squat" || pose.exercise === "Surya Namaskar";
     const usesBack = pose.exercise === "Squat" || pose.exercise === "Desk Posture";

@@ -236,7 +236,7 @@ export default function AdminDiagnosticsPage() {
           </div>
           <p className="text-sm text-ink-2">
             Diagnostics and API credit telemetry are restricted to the workspace administrator. Signed in as{" "}
-            <span className="text-ink">{user.email || user.fullName}</span>.
+            <span className="wrap-anywhere text-ink">{user.email || user.fullName}</span>.
           </p>
           <div className="flex items-center gap-3 pt-2">
             <Link href="/" className="btn btn-primary">
@@ -280,7 +280,7 @@ export default function AdminDiagnosticsPage() {
       <main className="mx-auto max-w-[1280px] space-y-6 px-5 py-8 sm:px-8">
         <div>
           <h1 className="page-title">System health and AI usage</h1>
-          <p className="page-sub">
+          <p className="page-sub wrap-anywhere">
             Visible only to {data?.adminEmail || user.email} · IST date {data?.usage.dateIst ?? "—"} (resets at 00:00 IST)
           </p>
         </div>
