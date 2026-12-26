@@ -266,7 +266,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
               ) : (
                 <div className="space-y-1.5">
                   <span id="scan-doc-type-label" className="label">What is this document?</span>
-                  <div className="seg w-full" role="group" aria-labelledby="scan-doc-type-label">
+                  <div className="seg flex w-full flex-wrap" role="group" aria-labelledby="scan-doc-type-label">
                     {DOC_TYPES.map((t) => (
                       <button
                         key={t.value}
@@ -274,7 +274,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                         aria-pressed={docType === t.value}
                         onClick={() => setDocType(t.value)}
                         disabled={coach.busy.scanning || saving}
-                        className="flex-1"
+                        className="flex-auto whitespace-nowrap"
                       >
                         {t.label}
                       </button>

@@ -255,14 +255,16 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
         <h3 className="label">Your suggestions</h3>
         <span className="text-[13px] text-ink-3">Suggestions in {languageName}</span>
       </div>
-      <div className="seg grid w-full grid-cols-2 sm:inline-flex" role="group" aria-label="Suggestion type">
+      {/* Each tab is as wide as its label and never breaks inside it; when the column is too narrow for
+          one row, whole tabs move to a second row. */}
+      <div className="seg flex w-full flex-wrap" role="group" aria-label="Suggestion type">
         {tabs.map((t) => (
           <button
             key={t.key}
             type="button"
             aria-pressed={t.key === current.key}
             onClick={() => setActive(t.key)}
-            className="flex-1"
+            className="flex-auto whitespace-nowrap"
           >
             {t.label}
             <span className="ml-1.5 tabular-nums text-ink-3">{t.items.length}</span>

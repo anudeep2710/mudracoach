@@ -263,14 +263,14 @@ export default function ProfileWorkspace({
                 <div className="label" id="prof-exp">
                   Experience
                 </div>
-                <div className="seg w-full" role="group" aria-labelledby="prof-exp">
+                <div className="seg flex w-full flex-wrap" role="group" aria-labelledby="prof-exp">
                   {(["beginner", "intermediate", "advanced"] as const).map((lvl) => (
                     <button
                       key={lvl}
                       type="button"
                       aria-pressed={experienceLevel === lvl}
                       onClick={() => setExperienceLevel(lvl)}
-                      className="flex-1"
+                      className="flex-auto whitespace-nowrap"
                     >
                       {sentenceCase(lvl)}
                     </button>

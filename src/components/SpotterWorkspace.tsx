@@ -227,7 +227,7 @@ export default function SpotterWorkspace({
           </p>
         </div>
 
-        <div className="seg grid w-full grid-cols-2 sm:inline-flex sm:w-auto" role="group" aria-label="Exercise">
+        <div className="seg grid w-full grid-cols-2 sm:flex sm:w-auto sm:flex-wrap sm:[&>button]:whitespace-nowrap" role="group" aria-label="Exercise">
           {EXERCISES.map((ex) => (
             <button key={ex} type="button" aria-pressed={ex === exercise} onClick={() => onExerciseChange(ex)}>
               {sentenceCase(ex)}
