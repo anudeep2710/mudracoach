@@ -55,11 +55,31 @@ export function useAuth(): UseAuthResult {
     };
   }, []);
 
+  const signedInRef = useRef(false);
+  // Set when the session is found to be gone, so the request that hit it does not overwrite the reason with its own error.
+  const expiredRef = useRef(false);
+
+  /** The signed-in user's session is gone: show them as signed out, with the reason. Does nothing when nobody was signed in. */
+  const expireSession = useCallback(() => {
+    if (!mountedRef.current || !signedInRef.current) return;
+    signedInRef.current = false;
+    expiredRef.current = true;
+    ++requestRef.current;
+    setUser(null);
+    setQuota(null);
+    setBusy(false);
+    setSessionExpired(true);
+    setError("Your session has expired. Please sign in again.");
+  }, []);
+
   const refresh = useCallback(async () => {
     const id = ++requestRef.current;
     const res = await api.getMe();
     if (!mountedRef.current || id !== requestRef.current) return;
-    if (res.ok) {
+    if (res.ok && !res.data.user && signedInRef.current) {
+      // /me answers 200 with no user, not 401, when the session has ended.
+      expireSession();
+    } else if (res.ok) {
       setUser(res.data.user);
       setQuota(res.data.quota);
       setQuotaUnavailable(Boolean(res.data.user && !res.data.quota));
@@ -68,7 +88,7 @@ export function useAuth(): UseAuthResult {
       setError(res.error);
     }
     setLoading(false);
-  }, []);
+  }, [expireSession]);
 
   const refreshQuota = useCallback(async () => {
     const forUser = userIdRef.current;
@@ -92,25 +112,10 @@ export function useAuth(): UseAuthResult {
 
   // The server said 401 to a signed-in request: the session expired or was revoked elsewhere.
   // Drop to signed-out once, so the app returns to sign-in instead of failing call after call.
-  const signedInRef = useRef(false);
-  // Set when the 401 arrives, so the request that hit it does not overwrite the reason with its own error.
-  const expiredRef = useRef(false);
   useEffect(() => {
     signedInRef.current = user !== null;
   }, [user]);
-  useEffect(() => {
-    return api.onUnauthorized(() => {
-      if (!mountedRef.current || !signedInRef.current) return;
-      signedInRef.current = false;
-      expiredRef.current = true;
-      ++requestRef.current;
-      setUser(null);
-      setQuota(null);
-      setBusy(false);
-      setSessionExpired(true);
-      setError("Your session has expired. Please sign in again.");
-    });
-  }, []);
+  useEffect(() => api.onUnauthorized(expireSession), [expireSession]);
 
   const run = useCallback(
     async (call: () => Promise<api.ApiResult<{ user: UserProfile }>>): Promise<AuthActionResult> => {
