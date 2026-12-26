@@ -388,11 +388,22 @@ export function normalizeInsights(data: unknown): ReportInsights {
 export function insightsFromRecord(redFlags: string[], guidance: string[]): ReportInsights | null {
   const results: LabResult[] = [];
   for (const line of redFlags) {
-    const m = /^(.+): ([^\s,]+)(?: ([^,]*))?, (low|high)(?: \(range (.+)\))?$/.exec(line.trim());
-    if (!m || !/\d/.test(m[2])) continue;
-    results.push({ test: m[1].slice(0, 80), value: m[2].slice(0, 20), unit: (m[3] ?? "").slice(0, 20), range: (m[5] ?? "").slice(0, 80), status: m[4] as LabStatus, statusSource: "none" });
+    // "<test>: <value>[ <unit>], low|high[ (range <range>)]" as resultLine writes it. Read from the end,
+    // because a value can hold commas ("1,50,000") and a test name can hold a colon.
+    const tail = /^(.*), (low|high)(?: \(range (.+)\))?$/.exec(line.trim());
+    const head = tail && /^(.+?): ([<>]?\d[^\s]*)(?: (.*))?$/.exec(tail[1]);
+    if (!tail || !head) continue;
+    results.push({
+      test: head[1].slice(0, 80),
+      value: head[2].slice(0, 20),
+      unit: (head[3] ?? "").slice(0, 20),
+      range: (tail[3] ?? "").slice(0, 80),
+      status: tail[2] as LabStatus,
+      statusSource: "none",
+    });
   }
-  if (results.length === 0) return null;
+  // Every line must read as a result: a physio note's flags ("Avoid deep squats") are not a lab report.
+  if (results.length === 0 || results.length !== redFlags.length) return null;
   const pick = (label: string): Suggestion[] =>
     guidance.filter((g) => g.startsWith(label + ": ")).map((g) => ({ text: g.slice(label.length + 2), basedOn: "" }));
   return {
