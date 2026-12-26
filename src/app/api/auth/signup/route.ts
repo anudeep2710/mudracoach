@@ -9,7 +9,7 @@ import {
   setSessionCookie,
   toPublicUser,
 } from "@/lib/auth";
-import { asString, handle, HttpError, readJsonBody } from "@/lib/http";
+import { asString, assertSameOrigin, handle, HttpError, readJsonBody } from "@/lib/http";
 import { clientIp, rateLimit, SIGNUP_IP_LIMIT } from "@/lib/rateLimit";
 import { getRepository, isUniqueViolation } from "@/lib/repository";
 import type { UserRecord } from "@/lib/types";
@@ -25,6 +25,9 @@ const MIN_PASSWORD_CHARS = 8;
 // workouts, scans and logs carry over to the new account.
 export async function POST(req: NextRequest) {
   return handle(async () => {
+    // Checked before the rate limit, so another site cannot spend this network's sign-up budget.
+    assertSameOrigin(req);
+
     const limited = rateLimit(`signup:${clientIp(req)}`, SIGNUP_IP_LIMIT);
     if (!limited.allowed) throw new HttpError(429, "Too many accounts created from this network. Please try again later.");
 

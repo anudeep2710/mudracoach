@@ -61,6 +61,12 @@ export default function HomePage() {
     if (activeTab !== "spotter" || !user) stopCamera();
   }, [activeTab, stopCamera, user]);
 
+  // An expired or revoked session lands on the sign-in form, with the reason shown there.
+  const { sessionExpired } = auth;
+  useEffect(() => {
+    if (sessionExpired) setSignedOutView("signin");
+  }, [sessionExpired]);
+
   const handleCheckForm = useCallback(() => {
     void evaluateForm({ pose: getSnapshot(), autoSpeak: true });
   }, [evaluateForm, getSnapshot]);

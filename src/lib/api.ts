@@ -82,6 +82,19 @@ export function clip(value: string, max: number): string {
   return value.trim().slice(0, max);
 }
 
+// A 401 from any route other than /api/auth/* means the session cookie is missing, expired or revoked.
+// (Sign-in itself answers 401 for a wrong password, which is not a lost session.)
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+/** Calls `listener` whenever a signed-in request is rejected with 401. Returns the unsubscribe function. */
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
 async function request(path: string, init?: RequestInit): Promise<ApiResult<unknown>> {
   let res: Response;
   try {
@@ -95,6 +108,10 @@ async function request(path: string, init?: RequestInit): Promise<ApiResult<unkn
     body = await res.json();
   } catch {
     body = null;
+  }
+
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    unauthorizedListeners.forEach((listener) => listener());
   }
 
   if (!res.ok) {
@@ -127,6 +144,7 @@ function toUser(raw: unknown): UserProfile | null {
     email: strOrNull(raw.email),
     fullName: str(raw.fullName, "Athlete"),
     isGuest: bool(raw.isGuest),
+    isAdmin: bool(raw.isAdmin),
     preferredLanguage: str(raw.preferredLanguage, "hi-IN"),
     coachingTone: str(raw.coachingTone),
     workoutSetting: str(raw.workoutSetting),
@@ -237,7 +255,7 @@ function list<T>(raw: unknown, map: (item: unknown) => T | null): T[] {
 
 export interface SignUpInput {
   email: string;
-  /** At least 6 characters. */
+  /** At least 8 characters, not counting spaces at the ends. */
   password: string;
   fullName: string;
 }
