@@ -51,7 +51,9 @@ interface AuthGateProps {
   user: UserProfile | null;
   busy: boolean;
   error: string | null;
-  initialTab?: "signin" | "signup";
+  /** Which form is showing. Owned by the page, so it follows the URL (?auth=signin | signup). */
+  tab?: "signin" | "signup";
+  onTabChange?: (tab: "signin" | "signup") => void;
   onBackToLanding?: () => void;
   onSignIn: (input: { email: string; password: string }) => Promise<AuthActionResult>;
   onSignUp: (input: { email: string; password: string; fullName: string }) => Promise<AuthActionResult>;
@@ -166,14 +168,14 @@ export default function AuthGate({
   user,
   busy,
   error,
-  initialTab = "signup",
+  tab: authTab = "signup",
+  onTabChange,
   onBackToLanding,
   onSignIn,
   onSignUp,
   onUpdateProfile,
   onClearError,
 }: AuthGateProps) {
-  const [authTab, setAuthTab] = useState<"signin" | "signup">(initialTab);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -195,9 +197,8 @@ export default function AuthGate({
   };
 
   const switchTab = (tab: "signin" | "signup") => {
-    setAuthTab(tab);
     setFieldErrors({});
-    onClearError();
+    onTabChange?.(tab);
   };
 
   const handleAuthSubmit = async (e: React.FormEvent<HTMLFormElement>) => {

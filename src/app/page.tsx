@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import AppShell, { type AppTab } from "@/components/AppShell";
 import AuthGate from "@/components/AuthGate";
 import ChartWorkspace from "@/components/ChartWorkspace";
@@ -18,12 +19,50 @@ import type { PoseTelemetry } from "@/lib/pose/telemetry";
 
 const NO_FLAGS: readonly string[] = [];
 
+type SignedOutView = "landing" | "signup" | "signin";
+
+/** The signed-out view comes from the URL: "/" is the landing page, "/?auth=signin" and "/?auth=signup" the forms. */
+function viewFromParam(value: string | null): SignedOutView {
+  if (value === "signin" || value === "login") return "signin";
+  if (value === "signup" || value === "register") return "signup";
+  return "landing";
+}
+
+/** Only a plain same-site path is accepted as a post-sign-in destination (never "//host" or a full URL). */
+function safeNextPath(value: string | null): string | null {
+  return value && /^\/[a-z0-9\-_/]*$/i.test(value) && !value.startsWith("//") && value !== "/" ? value : null;
+}
+
+function LoadingScreen() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-page">
+      <div className="flex flex-col items-center gap-3">
+        <Mark size={32} />
+        <p role="status" className="text-[13px] text-ink-2">Loading MudraCoach…</p>
+      </div>
+    </div>
+  );
+}
+
 export default function HomePage() {
+  // useSearchParams needs a Suspense boundary so the page can still be prerendered.
+  return (
+    <Suspense fallback={<LoadingScreen />}>
+      <Home />
+    </Suspense>
+  );
+}
+
+function Home() {
   const auth = useAuth();
   const { user, loading } = auth;
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const authParam = searchParams.get("auth");
+  const signedOutView = viewFromParam(authParam);
+  const nextPath = safeNextPath(searchParams.get("next"));
 
   const [activeTab, setActiveTab] = useState<AppTab>("spotter");
-  const [signedOutView, setSignedOutView] = useState<"landing" | "signup" | "signin">("landing");
   const [languageError, setLanguageError] = useState<string | null>(null);
   const [exercise, setExercise] = useState<ExerciseName>("Squat");
 
@@ -64,53 +103,60 @@ export default function HomePage() {
   // An expired or revoked session lands on the sign-in form, with the reason shown there.
   const { sessionExpired } = auth;
   useEffect(() => {
-    if (sessionExpired) setSignedOutView("signin");
-  }, [sessionExpired]);
+    if (sessionExpired && signedOutView !== "signin") router.replace("/?auth=signin", { scroll: false });
+  }, [sessionExpired, signedOutView, router]);
+
+  // Signed in: the auth query has done its job. Continue to the page that asked for sign-in, or tidy the URL.
+  const signedIn = user !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    if (nextPath) router.replace(nextPath);
+    else if (authParam !== null) router.replace("/", { scroll: false });
+  }, [signedIn, nextPath, authParam, router]);
+
+  const { clearError } = auth;
+  const showSignedOutView = useCallback(
+    (view: SignedOutView, mode: "push" | "replace" = "push") => {
+      clearError();
+      const query = new URLSearchParams();
+      if (view !== "landing") {
+        query.set("auth", view);
+        if (nextPath) query.set("next", nextPath);
+      }
+      const href = query.size > 0 ? `/?${query.toString()}` : "/";
+      if (mode === "replace") router.replace(href, { scroll: false });
+      else router.push(href, { scroll: false });
+    },
+    [clearError, nextPath, router]
+  );
 
   const handleCheckForm = useCallback(() => {
     void evaluateForm({ pose: getSnapshot(), autoSpeak: true });
   }, [evaluateForm, getSnapshot]);
 
   // Initial session hydration spinner
-  if (loading) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-page">
-        <div className="flex flex-col items-center gap-3">
-          <Mark size={32} />
-          <p role="status" className="text-[13px] text-ink-2">Loading MudraCoach…</p>
-        </div>
-      </div>
-    );
-  }
+  // Also shown while a signed-in user is being sent on to the page that asked for sign-in.
+  if (loading || (user && nextPath)) return <LoadingScreen />;
 
   // Signed-out -> Editorial Landing Page first, transitioning to Sign Up / Sign In on click
   if (!user) {
     if (signedOutView === "landing") {
       return (
         <LandingPage
-          onStartSignUp={() => {
-            auth.clearError();
-            setSignedOutView("signup");
-          }}
-          onStartSignIn={() => {
-            auth.clearError();
-            setSignedOutView("signin");
-          }}
+          onStartSignUp={() => showSignedOutView("signup")}
+          onStartSignIn={() => showSignedOutView("signin")}
         />
       );
     }
 
     return (
       <AuthGate
-        key={signedOutView}
         user={null}
         busy={auth.busy}
         error={auth.error}
-        initialTab={signedOutView}
-        onBackToLanding={() => {
-          auth.clearError();
-          setSignedOutView("landing");
-        }}
+        tab={signedOutView}
+        onTabChange={(tab) => showSignedOutView(tab, "replace")}
+        onBackToLanding={() => showSignedOutView("landing")}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
         onUpdateProfile={auth.updateProfile}
@@ -183,10 +229,7 @@ export default function HomePage() {
           busy={auth.busy}
           onUpdateProfile={auth.updateProfile}
           onUpgradeGuest={auth.signUp}
-          onSignOut={async () => {
-            await auth.signOut();
-            setSignedOutView("landing");
-          }}
+          onSignOut={auth.signOut}
         />
       )}
     </AppShell>

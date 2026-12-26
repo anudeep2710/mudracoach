@@ -93,14 +93,9 @@ export default function AppShell({
       </a>
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 select-none flex-col border-r border-line p-3 lg:flex">
-        <button
-          type="button"
-          onClick={() => onTabChange("spotter")}
-          className="flex h-10 items-center rounded-lg px-3 text-left"
-          title="MudraCoach"
-        >
-          <Wordmark />
-        </button>
+        <div className="flex h-10 items-center px-3">
+          <Wordmark onClick={() => onTabChange("spotter")} />
+        </div>
 
         <nav className="mt-4 flex flex-col gap-0.5" aria-label="Main navigation">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
@@ -156,7 +151,7 @@ export default function AppShell({
 
       {/* Mobile top bar */}
       <header className="sticky top-0 z-30 flex min-h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-2 border-b border-line bg-page px-4 pt-[env(safe-area-inset-top)] lg:hidden">
-        <Wordmark />
+        <Wordmark onClick={() => onTabChange("spotter")} />
 
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setLangModalOpen(true)} className="btn btn-secondary btn-sm">

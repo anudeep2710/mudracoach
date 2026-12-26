@@ -40,6 +40,15 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // Friendly entry points: the sign-in and sign-up forms live on the landing page.
+  async redirects() {
+    return [
+      { source: "/login", destination: "/?auth=signin", permanent: false },
+      { source: "/signin", destination: "/?auth=signin", permanent: false },
+      { source: "/signup", destination: "/?auth=signup", permanent: false },
+      { source: "/register", destination: "/?auth=signup", permanent: false },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

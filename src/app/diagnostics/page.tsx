@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, RefreshCw, ShieldAlert } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import * as api from "@/lib/api";
@@ -53,11 +54,7 @@ export default function AdminDiagnosticsPage() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<AdminDiagnosticsPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // Standalone admin sign-in form state
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [signingIn, setSigningIn] = useState(false);
+  const router = useRouter();
 
   // Live probe state
   const [probing, setProbing] = useState<string | null>(null);
@@ -68,7 +65,11 @@ export default function AdminDiagnosticsPage() {
     setError(null);
     try {
       const me = await api.getMe();
-      const current = me.ok ? me.data.user : null;
+      if (!me.ok) {
+        setError(me.error);
+        return;
+      }
+      const current = me.data.user;
       setUser(current);
 
       if (!current || !current.isAdmin) {
@@ -95,27 +96,15 @@ export default function AdminDiagnosticsPage() {
     void loadDiagnostics();
   }, [loadDiagnostics]);
 
-  const handleAdminSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSigningIn(true);
-    setError(null);
-    try {
-      const res = await api.signIn({ email: email.trim(), password });
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      setPassword("");
-      await loadDiagnostics();
-    } finally {
-      setSigningIn(false);
-    }
-  };
+  // Signed out (or the session expired): there is one sign-in form, on the landing page.
+  const signedOut = !loading && !user && !error;
+  useEffect(() => {
+    if (signedOut) router.replace("/?auth=signin&next=/diagnostics");
+  }, [signedOut, router]);
 
   const handleSignOut = async () => {
     await api.signOut();
-    setUser(null);
-    setData(null);
+    router.replace("/");
   };
 
   const runProbe = async (which: "prism" | "chat" | "translate" | "tts") => {
@@ -200,67 +189,25 @@ export default function AdminDiagnosticsPage() {
     );
   }
 
-  // Signed out -> Admin Sign-In Gate
+  // Signed out -> sent to the sign-in form (see the effect above). A failed session check can be retried.
   if (!user) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-page p-6">
-        <div className="w-full max-w-sm space-y-6">
-          <div className="flex items-center justify-between">
-            <Wordmark />
-            <Link href="/" className="text-[13px] text-ink-2 underline underline-offset-4 hover:text-ink">
-              Back to app
-            </Link>
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-page p-6">
+        <Wordmark />
+        {error ? (
+          <div className="card w-full max-w-sm space-y-3 p-6">
+            <p role="alert" className="text-sm text-bad">
+              {error}
+            </p>
+            <button type="button" onClick={() => void loadDiagnostics()} className="btn btn-primary">
+              Try again
+            </button>
           </div>
-
-          <div className="card space-y-5 p-6">
-            <div>
-              <h1 className="section-title">Admin diagnostics</h1>
-              <p className="mt-1 text-[13px] text-ink-2">Sign in with your administrator account to view diagnostics and credit usage</p>
-            </div>
-
-            <form onSubmit={handleAdminSignIn} className="space-y-3">
-              <div className="space-y-1">
-                <label className="label" htmlFor="admin-email">
-                  Admin email
-                </label>
-                <input
-                  id="admin-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="field"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="label" htmlFor="admin-password">
-                  Password
-                </label>
-                <input
-                  id="admin-password"
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="field"
-                />
-              </div>
-
-              {error && (
-                <p role="alert" className="text-[13px] text-bad">
-                  {error}
-                </p>
-              )}
-
-              <button type="submit" disabled={signingIn} className="btn btn-primary btn-lg w-full">
-                {signingIn ? "Signing in…" : "Sign in"}
-              </button>
-            </form>
-          </div>
-        </div>
+        ) : (
+          <p role="status" className="text-[13px] text-ink-2">
+            Taking you to sign in…
+          </p>
+        )}
       </div>
     );
   }
