@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import { AlertCircle, Camera, Check, FileText, Trash2, Upload } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AlertCircle, Camera, Check, FileText, Trash2, Upload, X } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
 import type { IndianLanguage } from "@/lib/languages";
@@ -14,6 +14,20 @@ interface ChartWorkspaceProps {
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
 }
 
+const ACCEPTED_TYPES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
+
+function formatSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Why a picked file cannot be read, or null when it can. Mirrors the checks on the document route. */
+function fileProblem(file: File): string | null {
+  if (!ACCEPTED_TYPES.has(file.type)) return "This file type cannot be read. Choose a PDF, PNG, JPEG or WebP file.";
+  if (file.size > api.MAX_UPLOAD_BYTES) return "This file is larger than 4 MB. Choose a smaller file.";
+  if (file.size === 0) return "This file is empty.";
+  return null;
+}
+
 export default function ChartWorkspace({ language, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -22,10 +36,26 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // A picked file waits here until the user has checked it and pressed Submit. Nothing is sent before that.
+  const [picked, setPicked] = useState<{ file: File; url: string } | null>(null);
+  const pickedProblem = picked ? fileProblem(picked.file) : null;
+
+  useEffect(() => {
+    if (!picked) return;
+    return () => URL.revokeObjectURL(picked.url);
+  }, [picked]);
+
   const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    setPicked({ file, url: URL.createObjectURL(file) });
+  };
+
+  const submitPicked = () => {
+    if (!picked || pickedProblem || coach.busy.scanning || saving) return;
+    const { file } = picked;
+    setPicked(null);
     setConfirmation(null);
     setSaveError(null);
     void coach.scanDocument({ file, docType, syncToProfile: false });
@@ -114,7 +144,7 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
               className="btn btn-primary btn-lg w-full"
             >
               <Camera />
-              {coach.busy.scanning ? "Reading document" : "Take a photo"}
+              {coach.busy.scanning ? "Reading document" : picked ? "Take a different photo" : "Take a photo"}
             </button>
 
             <button
@@ -124,12 +154,77 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
               className="w-full cursor-pointer rounded-lg border border-dashed border-line-strong p-5 text-center transition-colors duration-150 ease-ui hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Upload className="mx-auto text-ink-3" />
-              <div className="mt-2 text-sm font-medium text-ink">Upload a PDF or image, up to 4 MB</div>
+              <div className="mt-2 text-sm font-medium text-ink">
+                {picked ? "Choose a different file" : "Upload a PDF or image, up to 4 MB"}
+              </div>
               <div className="mt-1 text-[13px] text-ink-3">
-                Parsed with Sarvam Document AI. Raw files are never stored.
+                Nothing is read until you press Submit. Raw files are never stored.
               </div>
             </button>
           </section>
+
+          {picked && (
+            <section className="card space-y-4 p-5" aria-label="File to submit">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="label">Check your file</h2>
+                  <p className="mt-1 break-words text-sm font-medium text-ink">{picked.file.name || "Photo"}</p>
+                  <p className="meta mt-0.5">
+                    {picked.file.type === "application/pdf" ? "PDF" : picked.file.type.startsWith("image/") ? "Image" : "File"} · {formatSize(picked.file.size)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPicked(null)}
+                  disabled={coach.busy.scanning}
+                  className="btn btn-ghost btn-sm shrink-0"
+                  aria-label="Remove this file"
+                >
+                  <X />
+                  Remove
+                </button>
+              </div>
+
+              {picked.file.type.startsWith("image/") ? (
+                // eslint-disable-next-line @next/next/no-img-element -- a local preview of the user's own file
+                <img
+                  src={picked.url}
+                  alt="Preview of the file you chose"
+                  className="max-h-72 w-full rounded-lg border border-line bg-raised object-contain"
+                />
+              ) : picked.file.type === "application/pdf" ? (
+                <a href={picked.url} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+                  <FileText />
+                  Open the PDF to check it
+                </a>
+              ) : null}
+
+              {pickedProblem ? (
+                <p role="alert" className="flex items-start gap-2 text-[13px] text-bad">
+                  <AlertCircle className="mt-0.5 shrink-0" />
+                  {pickedProblem}
+                </p>
+              ) : (
+                <p className="text-[13px] text-ink-2">
+                  Is this the right file? It will be read as a{" "}
+                  <span className="font-medium text-ink">
+                    {docType === "blood_report" ? "blood report" : docType === "food_label" ? "food label" : "physio note"}
+                  </span>
+                  . You can change the document type above.
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={submitPicked}
+                disabled={Boolean(pickedProblem) || coach.busy.scanning || saving}
+                className="btn btn-primary btn-lg w-full"
+              >
+                <Check />
+                Submit
+              </button>
+            </section>
+          )}
 
         </div>
 
