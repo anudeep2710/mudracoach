@@ -13,7 +13,7 @@
 // This module is pure (no network): prompts, parsers and checks. The route does the calls.
 
 import type { TestReference } from "./medlinePlus";
-import { EXERCISE_NAMES, pinnedExercise } from "./wger";
+import { EXERCISE_NAMES, exerciseNamedIn, pinnedExercise } from "./wger";
 
 export type LabStatus = "low" | "high" | "normal" | "unknown";
 
@@ -403,7 +403,12 @@ export function looksLikeLabReport(text: string): boolean {
 /** The insights as the plain string lists a saved scan holds (at most 20 items of 500 characters each). */
 export function scanRecordFields(insights: ReportInsights | null): { redFlags: string[]; guidance: string[] } {
   if (!insights) return { redFlags: [], guidance: [] };
-  const line = (label: string, s: Suggestion) => `${label}: ${s.text}`.slice(0, 500);
+  // An exercise keeps its guide tag at the end of its line, so the "How to do it" fold-out is still there
+  // when the scan is opened again from these lines (a database without the insights column stores only them).
+  const line = (label: string, s: Suggestion) => {
+    const tag = s.exercise ? ` [guide: ${s.exercise}]` : "";
+    return `${label}: ${s.text}`.slice(0, 500 - tag.length) + tag;
+  };
   return {
     redFlags: outOfRange(insights.results).slice(0, 20).map((r) => resultLine(r).slice(0, 500)),
     guidance: [
@@ -485,7 +490,17 @@ export function insightsFromRecord(redFlags: string[], guidance: string[]): Repo
   // Every line must read as a result: a physio note's flags ("Avoid deep squats") are not a lab report.
   if (results.length === 0 || results.length !== redFlags.length) return null;
   const pick = (label: string): Suggestion[] =>
-    guidance.filter((g) => g.startsWith(label + ": ")).map((g) => ({ text: g.slice(label.length + 2), basedOn: "" }));
+    guidance
+      .filter((g) => g.startsWith(label + ": "))
+      .map((g) => {
+        const body = g.slice(label.length + 2);
+        if (label !== "Exercise") return { text: body, basedOn: "" };
+        // The tag scanRecordFields wrote, or, for a scan saved before tags were kept, a pinned name in the text.
+        const tagged = /^(.*) \[guide: ([^\]]{1,40})\]$/.exec(body);
+        const text = tagged ? tagged[1] : body;
+        const exercise = (tagged && pinnedExercise(tagged[2])) || exerciseNamedIn(text);
+        return exercise ? { text, basedOn: "", exercise } : { text, basedOn: "" };
+      });
   return {
     results,
     droppedRows: 0,

@@ -97,6 +97,27 @@ export function pinnedExercise(value: unknown): string | null {
   return (wanted && EXERCISES.find(([name]) => key(name) === wanted)?.[0]) || null;
 }
 
+/**
+ * The pinned exercise a sentence names in Latin letters ("3 सेट Goblet squat करें" gives "Goblet squat"),
+ * or null. Only for suggestions saved without their tag: the longest name wins, so "Reverse lunge" is not
+ * read as "Lunge", and a name must stand as whole words, so "plank" inside "planking" does not count.
+ */
+export function exerciseNamedIn(text: unknown): string | null {
+  if (typeof text !== "string") return null;
+  const flat = ` ${text.slice(0, 600).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+  let found: string | null = null;
+  let foundLength = 0;
+  for (const [name] of EXERCISES) {
+    const wanted = name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (wanted.length <= foundLength) continue;
+    if (flat.includes(` ${wanted} `) || flat.includes(` ${wanted}s `)) {
+      found = name;
+      foundLength = wanted.length;
+    }
+  }
+  return found;
+}
+
 // --- reading a wger entry -----------------------------------------------------------
 
 function decode(text: string): string {
