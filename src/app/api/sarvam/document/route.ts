@@ -54,49 +54,13 @@ interface DocumentData {
   guidance: string[];
   /** True only when Sarvam Document AI really parsed the uploaded file. */
   parsed: boolean;
-  source: "upload" | "sample";
+  source: "upload";
   jobId?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-// Built-in sample documents so the scanner can be tried without uploading anything.
-// These are fixed demo texts. They are always returned as mode "preview" and never describe the user's own health.
-const SAMPLE_DOCS: Record<string, { title: string; extractedText: string; redFlags: string[]; guidance: string[] }> = {
-  blood_report: {
-    title: "Indian Diagnostic Lab Report (Sample)",
-    extractedText:
-      "25-OH Vitamin D: 13.8 ng/mL (Deficient <20) | Vitamin B12: 185 pg/mL (Low) | HbA1c: 6.1% (Prediabetic range) | Fasting Glucose: 108 mg/dL | Uric Acid: 6.4 mg/dL.",
-    redFlags: ["Vitamin D deficient (13.8 ng/mL)", "Vitamin B12 low (185 pg/mL)", "HbA1c 6.1% (prediabetic range)"],
-    guidance: [
-      "Low Vitamin D: favour low-impact strength work and morning sunlight; build up spine loading gradually.",
-      "Borderline HbA1c: add a 15-minute walk after dinner and prefer dal, paneer or curd over refined snacks.",
-      "Low B12: muscles may tire sooner, so keep rest intervals around 75-90 seconds.",
-    ],
-  },
-  food_label: {
-    title: "Indian 'Healthy' Masala Oats / Biscuit Label (Sample)",
-    extractedText:
-      "Per 100g: Energy 462 kcal | Carbohydrates 68g (Added Sugar 19.5g) | Protein 6.4g | Total Fat 18.2g (Palm Oil / Saturated Fat 8.9g) | Sodium 740mg.",
-    redFlags: ["Added sugar 19.5 g per 100 g", "Saturated fat 8.9 g per 100 g (palm oil)", "Only 6.4 g protein per 100 g"],
-    guidance: [
-      "High sugar and palm oil with little protein: treat as an occasional snack, not a health food.",
-      "Home-food swap: 2 moong dal chillas with 50 g paneer (about 22 g protein, very little sugar).",
-    ],
-  },
-  physio_note: {
-    title: "Physiotherapist Note (Sample)",
-    extractedText:
-      "Dx: Right knee patellofemoral pain. Avoid deep squats beyond 90 degrees and jumping for 4 weeks. Allowed: wall sits, straight-leg raises, glute bridges. Ice 10 min after exercise. Review in 4 weeks.",
-    redFlags: ["Right knee patellofemoral pain", "No deep squats beyond 90 degrees for 4 weeks", "No jumping for 4 weeks"],
-    guidance: [
-      "Use wall sits, straight-leg raises and glute bridges in place of deep squats.",
-      "Stop and rest if knee pain increases during a set.",
-    ],
-  },
-};
 
 // Product 3: Sarvam Document AI (Sarvam Vision)
 // Endpoint: POST https://api.sarvam.ai/doc-ai/v1/job/parse -> poll /status -> fetch /results
@@ -122,20 +86,6 @@ export async function POST(req: NextRequest) {
     const fileEntry = formData.get("file");
     // A non-string form entry is a File; checked this way so it does not depend on a global `File`.
     const file = fileEntry !== null && typeof fileEntry !== "string" && fileEntry.size > 0 ? fileEntry : null;
-    const sampleEntry = formData.get("sampleType");
-    const sampleType = typeof sampleEntry === "string" ? sampleEntry : "";
-
-    if (!file && sampleType) {
-      const picked = SAMPLE_DOCS[sampleType];
-      if (!picked) return badRequest(`Unknown sampleType. Use one of: ${Object.keys(SAMPLE_DOCS).join(", ")}.`);
-      return sarvamResponse<DocumentData>({
-        mode: "preview",
-        reason: "This is a built-in sample document, not a scan of your own file and not your health data.",
-        data: { ...picked, parsed: false, source: "sample" },
-        latencyMs: Date.now() - startedAt,
-      });
-    }
-
     if (!file) return badRequest("Please attach a PDF or image file.");
     if (file.size > MAX_FILE_BYTES) return badRequest("File is too large. Please upload a PDF or image under 4 MB.", 413);
     const mime = (file.type || "").trim().toLowerCase();

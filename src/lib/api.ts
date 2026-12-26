@@ -726,9 +726,6 @@ export async function sarvamPrism(req: PrismRequest): Promise<SarvamResult<Prism
 
 // --- 3. Sarvam Document AI --------------------------------------------------
 
-export const SAMPLE_DOC_TYPES = ["blood_report", "food_label", "physio_note"] as const;
-export type SampleDocType = (typeof SAMPLE_DOC_TYPES)[number];
-
 /** Largest upload the document route accepts. */
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
@@ -740,7 +737,7 @@ export interface DocumentData {
   guidance: string[];
   /** True only when Sarvam Document AI really parsed the uploaded file. */
   parsed: boolean;
-  source: "upload" | "sample";
+  source: "upload";
   jobId: string | null;
 }
 
@@ -751,7 +748,7 @@ function documentEnvelope(res: ApiResult<unknown>): SarvamResult<DocumentData> {
     redFlags: strArray(d.redFlags),
     guidance: strArray(d.guidance),
     parsed: bool(d.parsed),
-    source: d.source === "sample" ? "sample" : "upload",
+    source: "upload",
     jobId: strOrNull(d.jobId),
   }));
 }
@@ -763,13 +760,6 @@ export async function sarvamDocumentUpload(file: File): Promise<SarvamResult<Doc
   }
   const form = new FormData();
   form.append("file", file, file.name || "document");
-  return documentEnvelope(await request("/api/sarvam/document", { method: "POST", body: form }));
-}
-
-/** Loads a built-in sample document. Always comes back as `mode: "preview"`: it is not the user's data. */
-export async function sarvamDocumentSample(sampleType: SampleDocType): Promise<SarvamResult<DocumentData>> {
-  const form = new FormData();
-  form.append("sampleType", sampleType);
   return documentEnvelope(await request("/api/sarvam/document", { method: "POST", body: form }));
 }
 

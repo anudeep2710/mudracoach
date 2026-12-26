@@ -14,27 +14,6 @@ interface ChartWorkspaceProps {
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
 }
 
-const SAMPLE_CARDS: { type: api.SampleDocType; title: string; subtitle: string; kind: string }[] = [
-  {
-    type: "physio_note",
-    title: "Knee rehab physio note",
-    subtitle: "Orthopedic guidance limiting squat depth and axial load",
-    kind: "Physio",
-  },
-  {
-    type: "blood_report",
-    title: "Vitamin D and HbA1c lab report",
-    subtitle: "Indian diagnostic report: Vit D 13.8, B12 low, HbA1c 6.1%",
-    kind: "Lab",
-  },
-  {
-    type: "food_label",
-    title: "Indian packaged snack label",
-    subtitle: "Nutrition panel checked for hidden sugar and palm oil",
-    kind: "Label",
-  },
-];
-
 export default function ChartWorkspace({ language, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -81,8 +60,6 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
 
   const docState = !doc
     ? null
-    : doc.source === "sample"
-    ? { tone: "warn", label: "Sample preview" }
     : doc.parsed
     ? { tone: "ok", label: "Parsed with Document AI" }
     : { tone: undefined, label: "Not parsed yet" };
@@ -97,7 +74,7 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
       </div>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        {/* Capture and samples */}
+        {/* Capture */}
         <div className="space-y-6 lg:col-span-5">
           <section className="card space-y-3 p-5">
             <div className="space-y-1">
@@ -154,30 +131,6 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
             </button>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="label px-1">Try a labelled Indian sample</h2>
-            <div className="card divide-y divide-line overflow-hidden">
-              {SAMPLE_CARDS.map((card) => (
-                <button
-                  key={card.type}
-                  type="button"
-                  onClick={() => {
-                    setConfirmation(null);
-                    setSaveError(null);
-                    void coach.scanDocument({ sampleType: card.type });
-                  }}
-                  disabled={coach.busy.scanning || saving}
-                  className="flex w-full cursor-pointer items-start justify-between gap-4 px-4 py-3 text-left transition-colors duration-150 ease-ui hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <span>
-                    <span className="block text-sm font-medium text-ink">{card.title}</span>
-                    <span className="mt-0.5 block text-[13px] text-ink-2">{card.subtitle}</span>
-                  </span>
-                  <span className="meta mt-0.5 shrink-0">{card.kind}</span>
-                </button>
-              ))}
-            </div>
-          </section>
         </div>
 
         {/* Open document and saved scans */}
@@ -275,7 +228,7 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
               <FileText className="mx-auto text-ink-3" />
               <h2 className="section-title mt-3">No document open</h2>
               <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-2">
-                Take a photo, upload a file or try a sample
+                Take a photo or upload a file
               </p>
             </section>
           )}

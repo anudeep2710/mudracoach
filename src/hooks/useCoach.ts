@@ -157,15 +157,13 @@ export interface EvaluateOptions {
   save?: boolean;
 }
 
-export type ScanInput =
-  | {
-      file: File;
-      /** e.g. "physio_note", "blood_report", "food_label". Default "physio_note". */
-      docType?: string;
-      /** Copy the parsed text into the profile's active physio note (real, live-parsed uploads only). */
-      syncToProfile?: boolean;
-    }
-  | { sampleType: api.SampleDocType };
+export interface ScanInput {
+  file: File;
+  /** e.g. "physio_note", "blood_report", "food_label". Default "physio_note". */
+  docType?: string;
+  /** Copy the parsed text into the profile's active physio note (real, live-parsed uploads only). */
+  syncToProfile?: boolean;
+}
 
 export interface UseCoachOptions {
   user: UserProfile | null;
@@ -795,22 +793,14 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     async (input: ScanInput): Promise<void> => {
       setBusy({ scanning: true });
       try {
-        const sample = "sampleType" in input ? input : null;
-        const upload = "sampleType" in input ? null : input;
-        const isSample = sample !== null;
-        const res = sample
-          ? await api.sarvamDocumentSample(sample.sampleType)
-          : upload
-          ? await api.sarvamDocumentUpload(upload.file)
-          : null;
-        if (!res) return;
+        const res = await api.sarvamDocumentUpload(input.file);
         if (!res.ok) {
           setNotice({ kind: "error", text: res.error });
           return;
         }
         markProduct("docai", res.mode, res.reason, res.latencyMs);
 
-        const docType = sample ? sample.sampleType : upload?.docType ?? "physio_note";
+        const docType = input.docType ?? "physio_note";
         let view: DocumentView = {
           ...res.data,
           mode: res.mode,
@@ -831,7 +821,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         let kind: CoachNotice["kind"] = res.mode === "preview" ? "preview" : "info";
         if (res.mode === "preview" && res.reason) notes.push(res.reason);
 
-        // Persist to the user's scan history. The row keeps the envelope's mode, so a sample stays "preview".
+        // Persist to the user's scan history.
         if (userRef.current) {
           const saved = await api.createScan({
             title: res.data.title,
@@ -845,7 +835,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           if (saved.ok) {
             view = { ...view, saved: true };
             setScans((prev) => [saved.data.scan, ...prev]);
-            notes.push(isSample ? "Sample saved to your scan history, labelled as a sample." : "Scan saved to your history.");
+            notes.push("Scan saved to your history.");
           } else {
             kind = "error";
             notes.push(`The scan could not be saved: ${saved.error}`);
@@ -855,9 +845,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         }
 
         // Optional sync into the profile's physio note: only a real, live-parsed upload of the user's own file.
-        if (upload?.syncToProfile) {
+        if (input.syncToProfile) {
           const update = updateProfileRef.current;
-          if (res.mode !== "live" || res.data.source !== "upload") {
+          if (res.mode !== "live") {
             notes.push("Not synced to your profile: only a document that was really parsed can become your physio note.");
           } else if (!userRef.current || !update) {
             notes.push("Not synced to your profile: sign in first.");
