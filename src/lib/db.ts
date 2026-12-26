@@ -41,18 +41,20 @@ function isTransientDnsError(err: unknown): boolean {
 
 /** Run one parameterized statement ($1, $2, ...) over Neon HTTP. Never interpolate user input into `text`. */
 export async function query<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
-  try {
-    const rows = await getSql().query(text, params);
-    return rows as unknown as T[];
-  } catch (err) {
-    if (isTransientDnsError(err)) {
-      await new Promise((r) => setTimeout(r, 250));
+  // A failed address lookup means the statement never left this machine, so trying again cannot run it twice.
+  // Some home routers fail the lookup several times in a row, so one retry is not enough.
+  for (let attempt = 0; ; attempt++) {
+    try {
       const rows = await getSql().query(text, params);
       return rows as unknown as T[];
+    } catch (err) {
+      if (!isTransientDnsError(err) || attempt >= DNS_RETRY_DELAYS_MS.length) throw err;
+      await new Promise((r) => setTimeout(r, DNS_RETRY_DELAYS_MS[attempt]));
     }
-    throw err;
   }
 }
+
+const DNS_RETRY_DELAYS_MS = [250, 500, 1000, 1500];
 
 export interface DbHealth {
   storage: "neon" | "memory";
