@@ -60,35 +60,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Text of one page's blocks, in reading order when the blocks carry one. */
 function blockText(blocks: unknown[]): string {
-  return blocks
+  const order = (b: unknown) => (isRecord(b) && typeof b.reading_order === "number" ? b.reading_order : Number.MAX_SAFE_INTEGER);
+  return [...blocks]
+    .sort((x, y) => order(x) - order(y))
     .map((b) => {
       if (!isRecord(b)) return "";
       if (typeof b.text === "string") return b.text;
       if (typeof b.content === "string") return b.content;
+      if (typeof b.markdown === "string") return b.markdown;
       return "";
     })
+    .map((t) => t.trim())
     .filter(Boolean)
     .join("\n");
 }
 
-/** Pulls human-readable text out of a Document AI result. Returns "" when no text is found (never raw JSON). */
+function pagesText(pages: unknown[]): string {
+  return pages
+    .map((p) => {
+      if (!isRecord(p)) return "";
+      if (typeof p.markdown === "string") return p.markdown;
+      if (typeof p.text === "string") return p.text;
+      return Array.isArray(p.blocks) ? blockText(p.blocks as unknown[]) : "";
+    })
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * Pulls human-readable text out of a Document AI result. Returns "" when no text is found (never raw JSON).
+ * The live API answers `{ documents: [{ pages: [{ blocks: [{ text, reading_order }] }] }] }`; the flatter
+ * shapes (top-level markdown / text / pages / blocks) are still accepted.
+ */
 function extractReadableText(result: unknown): string {
   if (typeof result === "string") return result;
   if (!isRecord(result)) return "";
   if (typeof result.markdown === "string") return result.markdown;
   if (typeof result.text === "string") return result.text;
-  if (Array.isArray(result.pages)) {
-    return (result.pages as unknown[])
-      .map((p) => {
-        if (!isRecord(p)) return "";
-        if (typeof p.markdown === "string") return p.markdown;
-        if (typeof p.text === "string") return p.text;
-        return Array.isArray(p.blocks) ? blockText(p.blocks as unknown[]) : "";
-      })
+  if (Array.isArray(result.documents)) {
+    const fromDocuments = (result.documents as unknown[])
+      .map((d) => extractReadableText(d).trim())
       .filter(Boolean)
       .join("\n\n");
+    if (fromDocuments) return fromDocuments;
   }
+  if (Array.isArray(result.pages)) return pagesText(result.pages as unknown[]);
   if (Array.isArray(result.blocks)) return blockText(result.blocks as unknown[]);
   return "";
 }
