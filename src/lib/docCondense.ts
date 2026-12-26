@@ -142,8 +142,9 @@ function plainLine(raw: string): string {
     .replace(/&nbsp;/gi, " ")
     .replace(/^\s*[#>]+\s*/, "") // headings, quotes
     .replace(/[*_`]{1,3}/g, "") // emphasis
-    .replace(/\|/g, " ") // table cell borders
+    .replace(/\s*\|\s*/g, " | ") // keep cell borders: they show which value belongs to which test
     .replace(/\s+/g, " ")
+    .replace(/^(\| )+|( \|)+$/g, "") // but not the outer edges of a markdown table row
     .trim();
 }
 

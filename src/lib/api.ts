@@ -7,6 +7,7 @@
 // - There is no API-key parameter anywhere. The Sarvam key lives only on the server.
 // - Only *types* are imported from server-side modules.
 
+import { normalizeInsights, type ReportInsights } from "@/lib/labInsights";
 import type {
   DocumentScan,
   PrismEvent,
@@ -761,6 +762,18 @@ export async function sarvamDocumentUpload(file: File): Promise<SarvamResult<Doc
   const form = new FormData();
   form.append("file", file, file.name || "document");
   return documentEnvelope(await request("/api/sarvam/document", { method: "POST", body: form }));
+}
+
+/**
+ * Reads the test results out of a scanned report's text and writes suggestions from them.
+ * `mode: "preview"` means nothing was checked (no key, a limit, or the model failed): `data` is then empty.
+ */
+export async function sarvamInsights(text: string, languageCode?: string): Promise<SarvamResult<ReportInsights>> {
+  const res = await request(
+    "/api/sarvam/insights",
+    jsonInit("POST", { text: clip(text, 20000), ...(languageCode ? { languageCode } : {}) })
+  );
+  return envelope<ReportInsights>(res, normalizeInsights);
 }
 
 // --- 4. Saaras speech-to-text -----------------------------------------------

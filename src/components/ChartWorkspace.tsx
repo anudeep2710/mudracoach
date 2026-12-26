@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, Camera, Check, FileText, Trash2, Upload, X } from "lucide-react";
+import ReportDashboard from "@/components/ReportDashboard";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
 import type { IndianLanguage } from "@/lib/languages";
@@ -69,7 +70,8 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
   };
 
   const doc = coach.document;
-  const note = doc?.mode === "live" && doc.source === "upload" && doc.docType === "physio_note"
+  // A document whose lab results were read is a report, not a physio note, whatever type was chosen.
+  const note = doc?.mode === "live" && doc.source === "upload" && doc.docType === "physio_note" && doc.insightsState !== "ready"
     ? doc.extractedText.slice(0, 2000)
     : "";
   const noteIsActive = Boolean(note && activePhysioNote === note);
@@ -99,7 +101,8 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
       <div>
         <h1 className="page-title">Scan a training document</h1>
         <p className="page-sub">
-          Upload a PDF or photo to read the text. You can review a physio note before saving it to your profile.
+Upload a PDF or photo. A blood report gets its results checked, with exercise and health suggestions. A physio
+          note can be reviewed before it is saved to your profile.
         </p>
       </div>
 
@@ -307,14 +310,31 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
                     </div>
                   )}
 
-                  {doc.extractedText && (
-                    <div className="space-y-2">
-                      <h3 className="label">Extracted text</h3>
-                      <div className="well max-h-40 overflow-y-auto px-4 py-3 text-[13px] text-ink-2">
-                        {doc.extractedText}
-                      </div>
-                    </div>
+                  {doc.insightsState !== "none" && (
+                    <ReportDashboard
+                      state={doc.insightsState}
+                      insights={doc.insights}
+                      note={doc.insightsNote}
+                      languageName={language.name}
+                    />
                   )}
+
+                  {doc.extractedText &&
+                    (doc.insightsState === "ready" ? (
+                      <details>
+                        <summary className="cursor-pointer text-sm font-medium text-ink">Text read from the document</summary>
+                        <div className="well mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap px-4 py-3 text-[13px] text-ink-2">
+                          {doc.extractedText}
+                        </div>
+                      </details>
+                    ) : (
+                      <div className="space-y-2">
+                        <h3 className="label">Extracted text</h3>
+                        <div className="well max-h-40 overflow-y-auto px-4 py-3 text-[13px] text-ink-2">
+                          {doc.extractedText}
+                        </div>
+                      </div>
+                    ))}
                 </>
               )}
             </section>

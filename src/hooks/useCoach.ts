@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { condenseDocumentText } from "@/lib/docCondense";
+import { looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
 import type { IndianLanguage } from "@/lib/languages";
 import { CUE_TEXT_EN, nativeCueFor, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
@@ -106,6 +107,14 @@ export interface DocumentView extends api.DocumentData {
   saved: boolean;
   /** True when the text was copied into the profile's physio note. */
   syncedToProfile: boolean;
+  /**
+   * Checked results and suggestions for a lab report.
+   * "none": not a lab report. "loading": being prepared. "ready": `insights` is set.
+   * "unavailable": could not be prepared; `insightsNote` says why.
+   */
+  insightsState: "none" | "loading" | "ready" | "unavailable";
+  insights: ReportInsights | null;
+  insightsNote: string | null;
 }
 
 export interface LogEntry {
@@ -560,8 +569,11 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         // The coach reads only a few thousand characters of a scan, so it gets the lines that matter
         // (results, flags, instructions) instead of the first page of letterhead.
         const docTitle = doc ? doc.title.slice(0, 80) : "";
+        // Results that code checked against the report go first, so the coach never has to hunt for them.
+        const flagged = doc?.insights ? outOfRange(doc.insights.results).slice(0, 15).map(resultLine).join("\n") : "";
+        const docHead = `${docTitle}: ${flagged ? `Checked results outside their range:\n${flagged}\n` : ""}`;
         const docContextFor = (limit: number) =>
-          doc?.extractedText ? `${docTitle}: ${condenseDocumentText(doc.extractedText, limit - docTitle.length - 2)}` : "";
+          doc?.extractedText ? `${docHead}${condenseDocumentText(doc.extractedText, Math.max(200, limit - docHead.length))}` : "";
         const angles = anglesForPrism(pose);
 
         // 1. Sarvam Prism
@@ -808,6 +820,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           docType,
           saved: false,
           syncedToProfile: false,
+          insightsState: "none",
+          insights: null,
+          insightsNote: null,
         };
 
         if (!res.data.extractedText) {
@@ -815,11 +830,25 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           setNotice({ kind: res.mode === "preview" ? "preview" : "info", text: res.reason ?? "No text could be read from this document." });
           return;
         }
-        setDocument(view);
-
         const notes: string[] = [];
         let kind: CoachNotice["kind"] = res.mode === "preview" ? "preview" : "info";
         if (res.mode === "preview" && res.reason) notes.push(res.reason);
+
+        // A lab report gets its results checked and suggestions written. The text is shown meanwhile.
+        // The chosen document type is not relied on alone: it defaults to "physio note".
+        if (res.mode === "live" && (docType === "blood_report" || looksLikeLabReport(res.data.extractedText))) {
+          view = { ...view, insightsState: "loading" };
+          setDocument(view);
+          const insightsRes = await api.sarvamInsights(res.data.extractedText, languageRef.current.code);
+          if (insightsRes.ok && insightsRes.mode === "live" && insightsRes.data.results.length > 0) {
+            view = { ...view, insightsState: "ready", insights: insightsRes.data, insightsNote: insightsRes.reason };
+          } else {
+            const why = insightsRes.ok ? insightsRes.reason : insightsRes.error;
+            view = { ...view, insightsState: "unavailable", insightsNote: why ?? "The results could not be checked this time." };
+          }
+        }
+        setDocument(view);
+        const record = scanRecordFields(view.insights);
 
         // Persist to the user's scan history.
         if (userRef.current) {
@@ -827,8 +856,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             title: res.data.title,
             extractedText: res.data.extractedText,
             docType,
-            redFlags: res.data.redFlags,
-            guidance: res.data.guidance,
+            redFlags: record.redFlags.length ? record.redFlags : res.data.redFlags,
+            guidance: record.guidance.length ? record.guidance : res.data.guidance,
             languageCode: languageRef.current.code,
             mode: res.mode,
           });
