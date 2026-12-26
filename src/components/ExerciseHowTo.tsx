@@ -55,40 +55,45 @@ export default function ExerciseHowTo({ name }: { name: string }) {
   const names = (list: ExerciseMuscle[]) => list.map((m) => m.name).join(", ");
 
   return (
-    <details className="mt-2" onToggle={open}>
+    <details className="@container mt-2" onToggle={open}>
       <summary className="cursor-pointer text-[13px] font-medium text-ink">How to do it: {name}</summary>
       <div className="mt-2 space-y-3" lang="en" aria-live="polite">
         {load.kind === "loading" && <p className="text-[13px] text-ink-2">Loading the steps…</p>}
         {load.kind === "none" && <p className="text-[13px] text-ink-2">{load.message}</p>}
         {guide && (
           <>
-            {guide.intro && <p className="text-[13px] text-ink-2">{guide.intro}</p>}
-            <ol className="list-decimal space-y-1 pl-5 text-[13px] text-ink">
-              {guide.steps.map((step, idx) => (
-                <li key={idx}>{step}</li>
-              ))}
-            </ol>
-            {guide.main.length + guide.also.length > 0 && (
-              <div className="flex flex-wrap items-center gap-4">
-                <Body side="front" main={guide.main} also={guide.also} />
-                <Body side="back" main={guide.main} also={guide.also} />
-                <dl className="min-w-0 flex-1 basis-40 space-y-1 text-[13px]">
-                  {guide.main.length > 0 && (
-                    <div>
-                      <dt className="text-ink-2">Main muscles</dt>
-                      <dd className="text-ink">{names(guide.main)}</dd>
-                    </div>
-                  )}
-                  {guide.also.length > 0 && (
-                    <div>
-                      <dt className="text-ink-2">Also worked</dt>
-                      <dd className="text-ink">{names(guide.also)}</dd>
-                    </div>
-                  )}
-                </dl>
+            {/* Steps beside the muscle pictures when this fold-out is wide enough, otherwise above them. */}
+            <div className="grid gap-4 @2xl:grid-cols-[minmax(0,1fr)_17rem] @2xl:gap-8">
+              <div className="space-y-3">
+                {guide.intro && <p className="text-[13px] text-ink-2">{guide.intro}</p>}
+                <ol className="list-decimal space-y-1 pl-5 text-[13px] text-ink">
+                  {guide.steps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
               </div>
-            )}
-            <p className="text-[13px] text-ink-2">
+              {guide.main.length + guide.also.length > 0 && (
+                <div className="flex flex-wrap items-center gap-4 @2xl:content-start @2xl:items-start">
+                  <Body side="front" main={guide.main} also={guide.also} />
+                  <Body side="back" main={guide.main} also={guide.also} />
+                  <dl className="min-w-0 flex-1 basis-40 space-y-1 text-[13px] @2xl:basis-full">
+                    {guide.main.length > 0 && (
+                      <div>
+                        <dt className="text-ink-2">Main muscles</dt>
+                        <dd className="text-ink">{names(guide.main)}</dd>
+                      </div>
+                    )}
+                    {guide.also.length > 0 && (
+                      <div>
+                        <dt className="text-ink-2">Also worked</dt>
+                        <dd className="text-ink">{names(guide.also)}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+              )}
+            </div>
+            <p className="max-w-[85ch] text-[13px] text-ink-2">
               Steps and pictures from{" "}
               <a className="underline" href={guide.url} target="_blank" rel="noopener noreferrer">
                 wger: {guide.title}
