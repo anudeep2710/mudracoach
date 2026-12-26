@@ -76,6 +76,7 @@ export default function ChartWorkspace({ language, coach, activePhysioNote, onSy
   };
 
   const doc = coach.document;
+  const hasDoc = Boolean(doc);
   // A document whose lab results were read is a report, not a physio note, whatever type was chosen.
   const note = doc?.mode === "live" && doc.source === "upload" && doc.docType === "physio_note" && doc.insightsState !== "ready"
     ? doc.extractedText.slice(0, 2000)
@@ -113,9 +114,10 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
       </div>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        {/* Capture: stays in view on wide screens while a long report scrolls beside it */}
-        <div className="space-y-6 lg:sticky lg:top-8 lg:col-span-5">
-          <section className="card space-y-3 p-5">
+        {/* Capture. With no document open it is the left column; once a report is open it becomes a slim
+            bar on top, so the report gets the full width. */}
+        <div className={hasDoc ? "space-y-6 lg:col-span-12" : "space-y-6 lg:col-span-5"}>
+          <section className={hasDoc ? "card flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center" : "card space-y-3 p-5"}>
             <input
               ref={cameraInputRef}
               type="file"
@@ -136,30 +138,47 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
               type="button"
               onClick={() => cameraInputRef.current?.click()}
               disabled={coach.busy.scanning || saving}
-              className="btn btn-primary btn-lg w-full"
+              className={hasDoc ? "btn btn-primary" : "btn btn-primary btn-lg w-full"}
             >
               <Camera />
               {coach.busy.scanning ? "Reading document" : picked ? "Take a different photo" : "Take a photo"}
             </button>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={coach.busy.scanning || saving}
-              className="w-full cursor-pointer rounded-lg border border-dashed border-line-strong p-5 text-center transition-colors duration-150 ease-ui hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Upload className="mx-auto text-ink-3" />
-              <div className="mt-2 text-sm font-medium text-ink">
-                {picked ? "Choose a different file" : "Upload a PDF or image, up to 4 MB"}
-              </div>
-              <div className="mt-1 text-[13px] text-ink-3">
-                Nothing is read until you press Submit. Raw files are never stored.
-              </div>
-            </button>
+            {hasDoc ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={coach.busy.scanning || saving}
+                  className="btn btn-secondary"
+                >
+                  <Upload />
+                  {picked ? "Choose a different file" : "Upload a PDF or image"}
+                </button>
+                <p className="text-[13px] text-ink-3 sm:ml-auto">
+                  Scan another document. Up to 4 MB. Nothing is read until you press Submit.
+                </p>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={coach.busy.scanning || saving}
+                className="w-full cursor-pointer rounded-lg border border-dashed border-line-strong p-5 text-center transition-colors duration-150 ease-ui hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Upload className="mx-auto text-ink-3" />
+                <div className="mt-2 text-sm font-medium text-ink">
+                  {picked ? "Choose a different file" : "Upload a PDF or image, up to 4 MB"}
+                </div>
+                <div className="mt-1 text-[13px] text-ink-3">
+                  Nothing is read until you press Submit. Raw files are never stored.
+                </div>
+              </button>
+            )}
           </section>
 
           {picked && (
-            <section className="card space-y-4 p-5" aria-label="File to submit">
+            <section className={`card space-y-4 p-5 ${hasDoc ? "lg:max-w-xl" : ""}`} aria-label="File to submit">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="label">Check your file</h2>
@@ -235,7 +254,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
         </div>
 
         {/* Open document and saved scans */}
-        <div className="space-y-6 lg:col-span-7">
+        <div className={hasDoc ? "space-y-6 lg:col-span-12" : "space-y-6 lg:col-span-7"}>
           {doc && docState ? (
             <section className="card space-y-5 p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">

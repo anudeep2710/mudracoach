@@ -252,50 +252,55 @@ export default function ReportDashboard({ state, insights, note, languageName }:
     <div className="space-y-7">
       <Overview inRange={inRange} outside={flagged.length} unread={unread} />
 
-      {insights.summary && <p className="native border-l-2 border-accent pl-3 text-sm text-ink">{insights.summary}</p>}
+      <div className="grid items-start gap-7 xl:grid-cols-12 xl:gap-8">
+        {/* Results */}
+        <div className="space-y-7 xl:col-span-7">
+          <section className="space-y-3">
+            <h3 className="label">Outside the printed range</h3>
+            {flagged.length === 0 ? (
+              <p className="text-[13px] text-ink-2">No result that could be checked is outside its printed range.</p>
+            ) : (
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {flagged.map((r, idx) => (
+                  <ResultCard key={idx} result={r} />
+                ))}
+              </ul>
+            )}
+          </section>
 
-      <section className="space-y-3">
-        <h3 className="label">Outside the printed range</h3>
-        {flagged.length === 0 ? (
-          <p className="text-[13px] text-ink-2">No result that could be checked is outside its printed range.</p>
-        ) : (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {flagged.map((r, idx) => (
-              <ResultCard key={idx} result={r} />
-            ))}
-          </ul>
-        )}
-      </section>
+          <details>
+            <summary className="cursor-pointer text-sm font-medium text-ink">All {insights.results.length} checked results</summary>
+            <ul className="mt-2 divide-y divide-line border-y border-line">
+              {insights.results.map((r, idx) => (
+                <ResultRow key={idx} result={r} />
+              ))}
+            </ul>
+            {insights.droppedRows > 0 && (
+              <p className="mt-2 text-[13px] text-ink-3">
+                {insights.droppedRows} more {insights.droppedRows === 1 ? "row was" : "rows were"} left out because{" "}
+                {insights.droppedRows === 1 ? "it has" : "they have"} no number or could not be matched to the report.
+              </p>
+            )}
+          </details>
+        </div>
 
-      {hasSuggestions ? (
-        <Suggestions insights={insights} languageName={languageName} />
-      ) : (
-        note && <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
-      )}
-
-      <details>
-        <summary className="cursor-pointer text-sm font-medium text-ink">All {insights.results.length} checked results</summary>
-        <ul className="mt-2 divide-y divide-line border-y border-line">
-          {insights.results.map((r, idx) => (
-            <ResultRow key={idx} result={r} />
-          ))}
-        </ul>
-        {insights.droppedRows > 0 && (
-          <p className="mt-2 text-[13px] text-ink-3">
-            {insights.droppedRows} more {insights.droppedRows === 1 ? "row was" : "rows were"} left out because{" "}
-            {insights.droppedRows === 1 ? "it has" : "they have"} no number or could not be matched to the report.
+        {/* Suggestions: beside the results on wide screens, and kept in view while they scroll */}
+        <div className="space-y-4 xl:sticky xl:top-8 xl:col-span-5">
+          {hasSuggestions ? (
+            <Suggestions insights={insights} languageName={languageName} />
+          ) : (
+            note && <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
+          )}
+          <p className="well flex items-start gap-2 px-4 py-3 text-[13px] text-ink-2">
+            <HeartPulse className="mt-0.5 shrink-0 text-ink-3" />
+            <span>
+              Low, High and In range come from the ranges printed on your report. Outside a range is not always a
+              problem. This is general fitness and food guidance, not a diagnosis. Discuss your results with your doctor
+              before changing treatment.
+            </span>
           </p>
-        )}
-      </details>
-
-      <p className="well flex items-start gap-2 px-4 py-3 text-[13px] text-ink-2">
-        <HeartPulse className="mt-0.5 shrink-0 text-ink-3" />
-        <span>
-          Low, High and In range come from the ranges printed on your report. Outside a range is not always a
-          problem. This is general fitness and food guidance, not a diagnosis. Discuss your results with your doctor
-          before changing treatment.
-        </span>
-      </p>
+        </div>
+      </div>
     </div>
   );
 }
