@@ -17,6 +17,8 @@ interface ChartWorkspaceProps {
   coach: UseCoachResult;
   activePhysioNote: string;
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
+  /** Opens the Spotter tab on a movement a report's exercise suggestion names. */
+  onPractice: (movement: string) => void;
 }
 
 const DOC_TYPES = [
@@ -39,7 +41,14 @@ function fileProblem(file: File): string | null {
   return null;
 }
 
-export default function ChartWorkspace({ language, quota, coach, activePhysioNote, onSyncNoteToProfile }: ChartWorkspaceProps) {
+export default function ChartWorkspace({
+  language,
+  quota,
+  coach,
+  activePhysioNote,
+  onSyncNoteToProfile,
+  onPractice,
+}: ChartWorkspaceProps) {
   const aiCallsLeft = quota
     ? Math.max(
         0,
@@ -392,6 +401,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       languageName={getLanguageByCode(doc.languageCode || language.code).name}
                       partial={Boolean(doc.savedAt && doc.insightsNote)}
                       earlierFor={(r) => earlierReadings(trends, r, { scanId: doc.scanId, at: doc.savedAt })}
+                      onPractice={onPractice}
                     />
                   )}
 

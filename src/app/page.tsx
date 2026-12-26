@@ -14,7 +14,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCoach } from "@/hooks/useCoach";
 import { usePoseEngine } from "@/hooks/usePoseEngine";
 import { DEFAULT_LANGUAGE_CODE, getLanguageByCode } from "@/lib/languages";
-import type { ExerciseName } from "@/lib/pose/rules";
+import { isExerciseName, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
 import { playRepChime, primeSound, repSoundEnabled, setRepSoundEnabled } from "@/lib/sound";
 
@@ -259,6 +259,11 @@ function Home() {
           coach={coach}
           activePhysioNote={user.activePhysioNote}
           onSyncNoteToProfile={auth.updateProfile}
+          onPractice={(movement) => {
+            if (!isExerciseName(movement)) return;
+            setExercise(movement);
+            setActiveTab("spotter");
+          }}
         />
       )}
 

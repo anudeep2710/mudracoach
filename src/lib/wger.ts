@@ -98,6 +98,23 @@ export function pinnedExercise(value: unknown): string | null {
 }
 
 /**
+ * The Spotter movement the camera can watch for a pinned exercise, or null when Spotter has none for it.
+ * Only exercises whose form the existing Squat and Pushup rules judge correctly are listed: a knee push-up,
+ * for one, bends the legs that the Pushup rule expects straight.
+ */
+const SPOTTER_MOVEMENT: Record<string, "Squat" | "Pushup"> = {
+  "Slow bodyweight squat": "Squat",
+  "Barbell squat": "Squat",
+  "Goblet squat": "Squat",
+  "Push-up": "Pushup",
+};
+
+export function spotterMovementFor(value: unknown): "Squat" | "Pushup" | null {
+  const name = pinnedExercise(value);
+  return (name && Object.prototype.hasOwnProperty.call(SPOTTER_MOVEMENT, name) && SPOTTER_MOVEMENT[name]) || null;
+}
+
+/**
  * The pinned exercise a sentence names in Latin letters ("3 सेट Goblet squat करें" gives "Goblet squat"),
  * or null. Only for suggestions saved without their tag: the longest name wins, so "Reverse lunge" is not
  * read as "Lunge", and a name must stand as whole words, so "plank" inside "planking" does not count.

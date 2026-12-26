@@ -5,6 +5,7 @@ import { Activity, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-reac
 import Sparkline from "@/components/Sparkline";
 import { direction, numericValue, type Reading } from "@/lib/trends";
 import ExerciseHowTo from "@/components/ExerciseHowTo";
+import { spotterMovementFor } from "@/lib/wger";
 import { outOfRange, rangeBounds, type LabResult, type ReportInsights, type Suggestion } from "@/lib/labInsights";
 
 interface ReportDashboardProps {
@@ -16,6 +17,8 @@ interface ReportDashboardProps {
   partial?: boolean;
   /** Readings of the same test from reports scanned earlier, oldest first. Empty when there are none. */
   earlierFor?: (result: LabResult) => Reading[];
+  /** Opens Spotter on a movement ("Squat", "Pushup"). The button is shown only where Spotter can watch the exercise. */
+  onPractice?: (movement: string) => void;
 }
 
 // Status is carried by a dot plus a word, never by colour alone. Text stays in the text inks.
@@ -233,7 +236,15 @@ function ResultRow({ result }: { result: LabResult }) {
 type SuggestionTab = { key: string; label: string; icon: React.ReactNode; items: Suggestion[] };
 
 /** The suggestion groups behind tabs, so a long report stays short enough to read on a phone. */
-function Suggestions({ insights, languageName }: { insights: ReportInsights; languageName: string }) {
+function Suggestions({
+  insights,
+  languageName,
+  onPractice,
+}: {
+  insights: ReportInsights;
+  languageName: string;
+  onPractice?: (movement: string) => void;
+}) {
   const tabs: SuggestionTab[] = [
     { key: "improve", label: "Food and habits", icon: <Salad />, items: insights.improve },
     { key: "exercises", label: "Exercise", icon: <Activity />, items: insights.exercises },
@@ -283,6 +294,16 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
               <p className="native max-w-[85ch] text-sm text-ink">{item.text}</p>
               {item.basedOn && <p className="mt-1 text-[13px] text-ink-3">Based on {item.basedOn}</p>}
               {current.key === "exercises" && item.exercise && <ExerciseHowTo key={item.exercise} name={item.exercise} />}
+              {current.key === "exercises" && onPractice && spotterMovementFor(item.exercise) && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm mt-2.5"
+                  onClick={() => onPractice(spotterMovementFor(item.exercise) as string)}
+                >
+                  <Activity />
+                  Practice in Spotter
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -292,7 +313,15 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
 }
 
 /** Checked results and suggestions for a scanned lab report. */
-export default function ReportDashboard({ state, insights, note, languageName, partial = false, earlierFor }: ReportDashboardProps) {
+export default function ReportDashboard({
+  state,
+  insights,
+  note,
+  languageName,
+  partial = false,
+  earlierFor,
+  onPractice,
+}: ReportDashboardProps) {
   if (state === "loading") {
     return (
       <div role="status" className="space-y-3" aria-label="Checking the results and preparing your suggestions">
@@ -368,7 +397,7 @@ export default function ReportDashboard({ state, insights, note, languageName, p
         {beside && (
           <div className="space-y-4 xl:sticky xl:top-8 xl:col-span-7 2xl:col-span-8">
             {hasSuggestions ? (
-              <Suggestions insights={insights} languageName={languageName} />
+              <Suggestions insights={insights} languageName={languageName} onPractice={onPractice} />
             ) : (
               <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
             )}
