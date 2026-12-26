@@ -344,7 +344,7 @@ function referenceOf(raw: unknown): { reference?: TestReference } {
   const url = str(r.url, 300);
   const title = str(r.title, 120);
   const summary = str(r.summary, 400);
-  if (!/^https:\/\/medlineplus\.gov\/[\w\-./]*$/.test(url) || !title || !summary) return {};
+  if (!/^https:\/\/medlineplus\.gov\/lab-tests\/[a-z0-9-]+$/.test(url) || !title || !summary) return {};
   return { reference: { loinc: str(r.loinc, 20), title, summary, url } };
 }
 

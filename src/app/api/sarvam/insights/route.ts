@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
       }
 
       // 3. What each out-of-range test measures, from MedlinePlus. Only a test code leaves the server.
-      //    lookupTest never throws and gives up after four seconds, so a slow service cannot hold a scan.
+      //    lookupTest never throws and gives up after two seconds, so a slow service cannot hold a scan.
       const flaggedResults = outOfRange(results).slice(0, MAX_REFERENCES);
       const references = await Promise.all(flaggedResults.map((r) => lookupTest(r.test)));
       flaggedResults.forEach((r, i) => {

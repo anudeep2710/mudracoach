@@ -151,7 +151,7 @@ function ResultCard({ result }: { result: LabResult }) {
                 rel="noopener noreferrer"
                 className="text-ink-2 underline underline-offset-2 hover:text-ink"
               >
-                {result.reference.title}, MedlinePlus
+                {result.reference.title}, MedlinePlus.gov
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>{" "}
               (US National Library of Medicine, in English). General information, not about your result.
