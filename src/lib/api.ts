@@ -9,6 +9,7 @@
 
 import { normalizeInsights, type ReportInsights } from "@/lib/labInsights";
 import type { OutdoorNow } from "@/lib/outdoor";
+import type { ExerciseGuide, ExerciseMuscle } from "@/lib/wger";
 import type { Band, FoodAnswer, FoodNutrient, FoodProduct, NutrientKey } from "@/lib/openFoodFacts";
 import type {
   DocumentScan,
@@ -345,6 +346,45 @@ function toFoodProduct(raw: unknown): FoodProduct | null {
     // The link is built here from the checked barcode, never taken from the answer.
     url: `https://world.openfoodfacts.org/product/${code}`,
   };
+}
+
+const WGER_MUSCLE_IMAGE = /^https:\/\/wger\.de\/static\/images\/muscles\/(main|secondary)\/muscle-\d{1,3}\.[0-9a-f]{6,40}\.svg$/;
+const WGER_PAGE = /^https:\/\/wger\.de\/en\/exercise\/\d{1,6}\/view\/$/;
+
+function toMuscles(raw: unknown): ExerciseMuscle[] {
+  return (Array.isArray(raw) ? raw : [])
+    .filter(isRecord)
+    .map((m) => ({ name: str(m.name).trim().slice(0, 40), front: bool(m.front), image: str(m.image) }))
+    .filter((m) => m.name && WGER_MUSCLE_IMAGE.test(m.image))
+    .slice(0, 12);
+}
+
+function toExerciseGuide(raw: unknown): ExerciseGuide | null {
+  if (!isRecord(raw)) return null;
+  const steps = strArray(raw.steps).map((s) => s.trim().slice(0, 500)).filter(Boolean).slice(0, 12);
+  const url = str(raw.url);
+  const name = str(raw.name).trim().slice(0, 40);
+  if (!name || steps.length === 0 || !WGER_PAGE.test(url)) return null;
+  return {
+    name,
+    title: str(raw.title).trim().slice(0, 60) || name,
+    intro: str(raw.intro).trim().slice(0, 400),
+    steps,
+    main: toMuscles(raw.main),
+    also: toMuscles(raw.also),
+    licence: str(raw.licence).trim().slice(0, 20) || "an open licence",
+    licenceUrl: /^https:\/\/creativecommons\.org\/[a-z0-9./-]{1,60}$/i.test(str(raw.licenceUrl)) ? str(raw.licenceUrl) : null,
+    author: strOrNull(raw.author)?.trim().slice(0, 60) || null,
+    url,
+  };
+}
+
+/** POST /api/exercise — steps and muscles for a pinned exercise (wger, 0 Sarvam credits). */
+export async function getExerciseGuide(name: string): Promise<ApiResult<{ exercise: ExerciseGuide | null }>> {
+  const res = await request("/api/exercise", jsonInit("POST", { name }));
+  if (!res.ok) return res;
+  const body = isRecord(res.data) ? res.data : {};
+  return { ok: true, status: res.status, data: { exercise: toExerciseGuide(body.exercise) } };
 }
 
 /** POST /api/food — products for a name or a barcode (Open Food Facts, 0 Sarvam credits). */

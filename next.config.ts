@@ -6,6 +6,7 @@ const isDev = process.env.NODE_ENV !== "production";
 // - cdn.jsdelivr.net: MediaPipe tasks-vision WASM loader + binary (see hooks/usePoseEngine.ts)
 // - storage.googleapis.com: the pose landmarker model file
 // - fonts.googleapis.com / fonts.gstatic.com: web fonts
+// - wger.de: muscle pictures in the exercise "How to do it" fold-out (images only; see lib/wger.ts)
 const JSDELIVR = "https://cdn.jsdelivr.net";
 const GCS = "https://storage.googleapis.com";
 
@@ -16,7 +17,7 @@ const csp = [
   `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${JSDELIVR} blob:${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://wger.de",
   // Bulbul audio is played from a data: URL.
   "media-src 'self' data: blob:",
   `connect-src 'self' ${JSDELIVR} ${GCS} data: blob:${isDev ? " ws: wss:" : ""}`,

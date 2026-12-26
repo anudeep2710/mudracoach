@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Activity, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-react";
 import Sparkline from "@/components/Sparkline";
 import { direction, numericValue, type Reading } from "@/lib/trends";
+import ExerciseHowTo from "@/components/ExerciseHowTo";
 import { outOfRange, rangeBounds, type LabResult, type ReportInsights, type Suggestion } from "@/lib/labInsights";
 
 interface ReportDashboardProps {
@@ -278,6 +279,7 @@ function Suggestions({ insights, languageName }: { insights: ReportInsights; lan
             <li key={idx} className="px-4 py-3">
               <p className="native text-sm text-ink">{item.text}</p>
               {item.basedOn && <p className="mt-1 text-[13px] text-ink-3">Based on {item.basedOn}</p>}
+              {current.key === "exercises" && item.exercise && <ExerciseHowTo key={item.exercise} name={item.exercise} />}
             </li>
           ))}
         </ul>
