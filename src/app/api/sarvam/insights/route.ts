@@ -11,6 +11,7 @@ import {
   type ReportInsights,
 } from "@/lib/labInsights";
 import { getLanguageByCode } from "@/lib/languages";
+import { lookupTest } from "@/lib/medlinePlus";
 import {
   liveGate,
   sarvamFetch,
@@ -54,6 +55,7 @@ function profileFacts(user: UserProfile): string {
   ].join("\n");
 }
 
+const MAX_REFERENCES = 8;
 const EMPTY: ReportInsights = { results: [], droppedRows: 0, summary: "", improve: [], exercises: [], tips: [], askDoctor: [] };
 
 /** One JSON-mode completion with reasoning off: this is copying and short writing, and reasoning tokens eat the output budget. */
@@ -114,7 +116,16 @@ export async function POST(req: NextRequest) {
         return respond("live", { ...EMPTY, droppedRows }, "No test results with numbers were found in this document.");
       }
 
-      // 3. Suggestions rest only on the checked results and the saved profile.
+      // 3. What each out-of-range test measures, from MedlinePlus. Only a test code leaves the server.
+      //    lookupTest never throws and gives up after four seconds, so a slow service cannot hold a scan.
+      const flaggedResults = outOfRange(results).slice(0, MAX_REFERENCES);
+      const references = await Promise.all(flaggedResults.map((r) => lookupTest(r.test)));
+      flaggedResults.forEach((r, i) => {
+        const reference = references[i];
+        if (reference) r.reference = reference;
+      });
+
+      // 4. Suggestions rest only on the checked results and the saved profile.
       const checked: ReportInsights = { ...EMPTY, results, droppedRows };
       try {
         const written = await complete(

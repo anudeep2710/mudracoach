@@ -138,6 +138,27 @@ function ResultCard({ result }: { result: LabResult }) {
       </div>
       <RangeBar result={result} />
       {!rangeBounds(result.range) && result.range && <p className="text-[13px] text-ink-3">Range {result.range}</p>}
+      {result.reference && (
+        <details className="border-t border-line pt-2.5 text-[13px]">
+          <summary className="cursor-pointer text-ink-2 hover:text-ink">About this test</summary>
+          <div className="mt-2 space-y-2" lang="en">
+            <p className="leading-relaxed text-ink-2">{result.reference.summary}</p>
+            <p className="text-ink-3">
+              Source:{" "}
+              <a
+                href={result.reference.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-ink-2 underline underline-offset-2 hover:text-ink"
+              >
+                {result.reference.title}, MedlinePlus
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>{" "}
+              (US National Library of Medicine, in English). General information, not about your result.
+            </p>
+          </div>
+        </details>
+      )}
     </li>
   );
 }
