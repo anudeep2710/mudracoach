@@ -67,7 +67,9 @@ export default function AuthCard({
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     card.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
     card.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
-  }, [focusRequest]);
+    // `mode` is a dependency because the form may still be switching when the request arrives:
+    // once the new form has rendered, its own first field (name for sign-up) takes the focus.
+  }, [focusRequest, mode]);
 
   const switchMode = (next: AuthMode) => {
     if (next === mode || locked) return;
