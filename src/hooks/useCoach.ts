@@ -411,22 +411,22 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   // --- audio --------------------------------------------------------------
 
-  /** True while the browser voice is speaking an automatic correction (not a reply the user asked for). */
-  const autoCueRef = useRef(false);
+  /** The automatic correction the browser voice is speaking now; null for none, or for a requested reply. */
+  const autoCueRef = useRef<SpeechSynthesisUtterance | null>(null);
 
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
-    autoCueRef.current = false;
+    autoCueRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
 
   /** Stops an automatic correction mid-sentence. A reply the user asked for is left alone. */
   const stopAutoCue = useCallback(() => {
     if (!autoCueRef.current) return;
-    autoCueRef.current = false;
+    autoCueRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
 
@@ -664,16 +664,17 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
               const style = voiceStyle(userRef.current?.coachingTone);
               utterance.rate = style.rate;
               utterance.pitch = style.pitch;
+              // A cancelled cue reports its end late, so it may only clear the mark if it is still its own.
               const done = () => {
-                autoCueRef.current = false;
+                if (autoCueRef.current === utterance) autoCueRef.current = null;
               };
               utterance.onend = done;
               utterance.onerror = done;
-              autoCueRef.current = true;
+              autoCueRef.current = utterance;
               window.speechSynthesis.speak(utterance);
               spokenBy = "browser";
             } catch {
-              autoCueRef.current = false;
+              autoCueRef.current = null;
               spokenBy = "none";
             }
           }
