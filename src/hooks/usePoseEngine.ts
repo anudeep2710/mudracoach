@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { computePoseMetrics, type PoseLandmark } from "@/lib/pose/angles";
 import { demoLandmarks, type DemoScenario } from "@/lib/pose/demo";
+import { createDriftState, stepDrift, type DriftState } from "@/lib/pose/drift";
 import { drawAngleOverlay, drawBackdrop, drawSilhouette, drawSkeleton, type DrawOptions } from "@/lib/pose/draw";
 import { createRepCounter, updateRepCounter, type RepCounterState } from "@/lib/pose/repCounter";
 import { evaluatePose, type ExerciseName } from "@/lib/pose/rules";
@@ -31,13 +32,12 @@ const DEMO_WIDTH = 640;
 const DEMO_HEIGHT = 360;
 /** React telemetry updates: about 5 per second. */
 const TELEMETRY_INTERVAL_MS = 200;
-/** A form problem must persist this long before it counts as sustained (filters single-frame jitter). */
-const SUSTAINED_DRIFT_MS = 800;
 /**
- * Default gap between automatic drift callbacks. One coaching round costs 3 Sarvam calls and the
- * server allows 45 calls per 10 minutes per user, so 45 s keeps auto-coaching at ~40 calls per window.
+ * Default gap between automatic drift callbacks. The automatic correction is spoken by the browser's own
+ * voice and makes no Sarvam call (see handleSustainedDrift in app/page.tsx), so the gap only has to be
+ * long enough for one short sentence to finish and for the user to act on it.
  */
-export const DEFAULT_DRIFT_COOLDOWN_MS = 45_000;
+export const DEFAULT_DRIFT_COOLDOWN_MS = 8_000;
 
 /** The slice of MediaPipe's PoseLandmarker this hook uses. */
 interface Landmarker {
@@ -54,6 +54,8 @@ export interface UsePoseEngineOptions {
   driftCooldownMs?: number;
   /** Called (live camera only) on the very frame a rep is counted, with the new count. */
   onRep?: (reps: number) => void;
+  /** Called (live camera only) when form is good again after a correction was triggered. */
+  onRecovered?: () => void;
 }
 
 export interface UsePoseEngineResult {
@@ -85,7 +87,7 @@ function cameraErrorMessage(err: unknown): string {
 }
 
 export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResult {
-  const { exercise, injuryFlags, onSustainedDrift, driftCooldownMs = DEFAULT_DRIFT_COOLDOWN_MS, onRep } = options;
+  const { exercise, injuryFlags, onSustainedDrift, driftCooldownMs = DEFAULT_DRIFT_COOLDOWN_MS, onRep, onRecovered } = options;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -109,12 +111,13 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
   cooldownRef.current = driftCooldownMs;
   const onRepRef = useRef(onRep);
   onRepRef.current = onRep;
+  const onRecoveredRef = useRef(onRecovered);
+  onRecoveredRef.current = onRecovered;
 
   const counterRef = useRef<RepCounterState>(createRepCounter(exercise));
   const latestRef = useRef<PoseTelemetry>(initialTelemetry(exercise, "demo"));
   const lastEmitRef = useRef(0);
-  const badSinceRef = useRef<number | null>(null);
-  const lastDriftFireRef = useRef(0);
+  const driftRef = useRef<DriftState>(createDriftState());
 
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<Landmarker | null>(null);
@@ -126,14 +129,14 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
 
   const resetCounter = useCallback(() => {
     counterRef.current = createRepCounter(exerciseRef.current);
-    badSinceRef.current = null;
+    driftRef.current = { ...driftRef.current, badSinceMs: null };
     lastEmitRef.current = 0; // publish the reset on the next frame
   }, []);
 
   // A new exercise starts its own count.
   useEffect(() => {
     counterRef.current = createRepCounter(exercise);
-    badSinceRef.current = null;
+    driftRef.current = { ...driftRef.current, badSinceMs: null };
     lastEmitRef.current = 0;
   }, [exercise]);
 
@@ -163,17 +166,16 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
     // The user's own camera only, never the demo figure: the rep sound and the automatic coaching trigger.
     if (source === "live") {
       if (counterRef.current.reps > repsBefore) onRepRef.current?.(counterRef.current.reps);
-      if (evaluation.measurable && evaluation.status !== "good") {
-        if (badSinceRef.current === null) badSinceRef.current = nowMs;
-        const sustained = nowMs - badSinceRef.current >= SUSTAINED_DRIFT_MS;
-        const cooled = lastDriftFireRef.current === 0 || nowMs - lastDriftFireRef.current >= cooldownRef.current;
-        if (sustained && cooled) {
-          lastDriftFireRef.current = nowMs;
-          onDriftRef.current?.(next);
-        }
-      } else {
-        badSinceRef.current = null;
-      }
+      const drift = stepDrift(driftRef.current, {
+        measurable: evaluation.measurable,
+        bad: evaluation.status !== "good",
+        nowMs,
+        cooldownMs: cooldownRef.current,
+      });
+      driftRef.current = drift.state;
+      if (drift.fire) onDriftRef.current?.(next);
+      // Form is good again (joints visible and no problem): the correction has done its job.
+      if (drift.recovered) onRecoveredRef.current?.();
     }
 
     return { metrics, evaluation };
@@ -278,7 +280,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
 
         liveRef.current = true; // the demo loop stops feeding the counter from this instant
         resetCounter(); // demo reps never carry over into a real session
-        lastDriftFireRef.current = 0;
+        driftRef.current = createDriftState();
         setCamera("on");
 
         let lastVideoTime = -1;

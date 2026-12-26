@@ -75,7 +75,7 @@ function Home() {
     updateProfile: auth.updateProfile,
     onUsageChanged: auth.refreshQuota,
   });
-  const { evaluateForm, trackPose } = coach;
+  const { evaluateForm, trackPose, stopAutoCue } = coach;
 
   const handleSustainedDrift = useCallback(
     (pose: PoseTelemetry) => {
@@ -110,6 +110,8 @@ function Home() {
     injuryFlags: user?.injuryFlags ?? NO_FLAGS,
     onSustainedDrift: handleSustainedDrift,
     onRep: handleRep,
+    // Form is good again: stop the automatic correction mid-sentence instead of finishing a scolding.
+    onRecovered: stopAutoCue,
   });
 
   const { telemetry, getSnapshot } = engine;

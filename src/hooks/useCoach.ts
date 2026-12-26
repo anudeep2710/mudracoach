@@ -223,6 +223,8 @@ export interface UseCoachResult {
   translateReply: (targetLanguageCode?: string) => Promise<void>;
   parentsCheckIn: () => Promise<void>;
   replayCue: () => Promise<void>;
+  /** Stops an automatic correction that is being spoken; leaves a requested reply playing. */
+  stopAutoCue: () => void;
   saveSession: () => Promise<boolean>;
   loadHistory: () => Promise<void>;
   clearDocument: () => void;
@@ -398,12 +400,30 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   // --- audio --------------------------------------------------------------
 
+  /** True while the browser voice is speaking an automatic correction (not a reply the user asked for). */
+  const autoCueRef = useRef(false);
+
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
+    autoCueRef.current = false;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+
+  /** Stops an automatic correction mid-sentence. A reply the user asked for is left alone. */
+  const stopAutoCue = useCallback(() => {
+    if (!autoCueRef.current) return;
+    autoCueRef.current = false;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+
+  /** True while something the user asked for is being spoken: a coach reply, or a cue they replayed. */
+  const requestedSpeechPlaying = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio && !audio.paused && !audio.ended) return true;
+    return typeof window !== "undefined" && "speechSynthesis" in window && window.speechSynthesis.speaking && !autoCueRef.current;
   }, []);
 
   useEffect(() => stopAudio, [stopAudio]);
@@ -620,14 +640,22 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         if (opts.localOnly) {
           const text = (pose?.cueKey ? nativeCueFor(pose.cueKey, lang) : "") || pose?.formHint || lang.sampleSquatCue;
           let spokenBy: VoiceCue["spokenBy"] = "none";
-          if (opts.autoSpeak !== false && typeof window !== "undefined" && "speechSynthesis" in window) {
+          // Never talk over a reply the user asked for: the correction is shown, not spoken.
+          if (opts.autoSpeak !== false && typeof window !== "undefined" && "speechSynthesis" in window && !requestedSpeechPlaying()) {
             try {
               stopAudio();
               const utterance = new SpeechSynthesisUtterance(text);
               utterance.lang = lang.code;
+              const done = () => {
+                autoCueRef.current = false;
+              };
+              utterance.onend = done;
+              utterance.onerror = done;
+              autoCueRef.current = true;
               window.speechSynthesis.speak(utterance);
               spokenBy = "browser";
             } catch {
+              autoCueRef.current = false;
               spokenBy = "none";
             }
           }
@@ -762,7 +790,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
       if (opts.save && sameSession()) await saveSession();
     },
-    [markProduct, saveSession, setBusy, speak, stopAudio]
+    [markProduct, requestedSpeechPlaying, saveSession, setBusy, speak, stopAudio]
   );
 
   // --- voice command (Saaras) ----------------------------------------------
@@ -1161,6 +1189,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     translateReply,
     parentsCheckIn,
     replayCue,
+    stopAutoCue,
     saveSession,
     loadHistory,
     clearDocument,
