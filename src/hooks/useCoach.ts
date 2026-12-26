@@ -18,6 +18,7 @@ import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRec
 import type { IndianLanguage } from "@/lib/languages";
 import { CUE_TEXT_EN, nativeCueFor, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
+import { voiceStyle } from "@/lib/voiceStyle";
 import type {
   DocumentScan,
   ProfilePatch,
@@ -457,6 +458,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         try {
           const utterance = new SpeechSynthesisUtterance(res.data.text || text);
           utterance.lang = languageCode;
+          const style = voiceStyle(userRef.current?.coachingTone);
+          utterance.rate = style.rate;
+          utterance.pitch = style.pitch;
           window.speechSynthesis.speak(utterance);
           spokenBy = "browser";
         } catch {
@@ -646,6 +650,10 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
               stopAudio();
               const utterance = new SpeechSynthesisUtterance(text);
               utterance.lang = lang.code;
+              // The coaching style chosen in Profile sets how fast and how high the correction is spoken.
+              const style = voiceStyle(userRef.current?.coachingTone);
+              utterance.rate = style.rate;
+              utterance.pitch = style.pitch;
               const done = () => {
                 autoCueRef.current = false;
               };

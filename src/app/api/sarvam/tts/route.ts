@@ -11,6 +11,7 @@ import {
   thrownFailureReason,
   upstreamFailureReason,
 } from "@/lib/sarvam";
+import { voiceStyle } from "@/lib/voiceStyle";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -51,7 +52,10 @@ export async function POST(req: NextRequest) {
     if (!text) return badRequest("Missing text for TTS.");
 
     const lang = getLanguageByCode(typeof body.languageCode === "string" ? body.languageCode : "hi-IN");
-    const cacheKey = `${lang.code}:${text}`;
+    // The coaching style chosen in Profile sets the speaking pace. Audio made at one pace is kept apart
+    // from audio made at another, so a change of style is heard on the very next cue.
+    const { pace } = voiceStyle(user.coachingTone);
+    const cacheKey = `${lang.code}:${pace}:${text}`;
 
     // Cache hits are real Bulbul audio from an earlier call, and cost nothing, so they skip the rate limit.
     const cached = ttsCache.get(cacheKey);
@@ -88,6 +92,9 @@ export async function POST(req: NextRequest) {
         15000
       );
 
+    // The normal pace is left out, so the request is exactly what it was before styles existed.
+    const paceField = pace === 1 ? {} : { pace };
+
     try {
       let model = "bulbul:v4-flash";
       let res = await post({
@@ -95,6 +102,7 @@ export async function POST(req: NextRequest) {
         target_language_code: lang.code,
         model,
         speaker: lang.speakerV4,
+        ...paceField,
       });
 
       // Fall back to bulbul:v3 when the v4 model or speaker is rejected (not for auth or quota errors).
@@ -105,6 +113,7 @@ export async function POST(req: NextRequest) {
           target_language_code: lang.code,
           model,
           speaker: lang.speakerV3,
+          ...paceField,
         });
       }
 
