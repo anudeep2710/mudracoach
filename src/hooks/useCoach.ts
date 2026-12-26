@@ -133,6 +133,8 @@ export interface LogEntry {
   createdAt: string;
   /** False for a log that only exists in this browser tab (signed out, or the save failed). */
   saved: boolean;
+  /** True for a note the user typed; false for one they spoke. */
+  typed: boolean;
 }
 
 export interface TranslationView {
@@ -220,6 +222,8 @@ export interface UseCoachResult {
   sendVoiceCommand: (audio: Blob) => Promise<void>;
   quickCoachPrompt: (text: string) => Promise<void>;
   dictateLog: (audio: Blob) => Promise<void>;
+  /** Saves a typed note; true when it was saved. */
+  addNote: (text: string) => Promise<boolean>;
   scanDocument: (input: ScanInput) => Promise<void>;
   translateReply: (targetLanguageCode?: string) => Promise<void>;
   parentsCheckIn: () => Promise<void>;
@@ -265,6 +269,11 @@ const NOT_BUSY: CoachBusy = {
   loadingHistory: false,
 };
 
+/** The log type of a note that was typed, not dictated. */
+const TYPED_NOTE = "typed";
+/** Longest typed note that is saved. */
+export const MAX_NOTE_CHARS = 2000;
+
 function toLogEntry(log: VoiceLog): LogEntry {
   return {
     id: log.id,
@@ -273,6 +282,7 @@ function toLogEntry(log: VoiceLog): LogEntry {
     mode: log.mode,
     createdAt: log.createdAt,
     saved: true,
+    typed: log.logType === TYPED_NOTE,
   };
 }
 
@@ -902,6 +912,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
           mode: "live",
           createdAt: new Date().toISOString(),
           saved: false,
+          typed: false,
         };
 
         if (!forUser || !userRef.current) {
@@ -926,6 +937,30 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     },
     [markProduct, setBusy]
   );
+
+  /**
+   * Saves a note the user typed. No AI call: the words are stored as written. Resolves true when the
+   * note is saved, so the caller knows it can clear the text box.
+   */
+  const addNote = useCallback(async (text: string): Promise<boolean> => {
+    const cleanText = text.trim().slice(0, MAX_NOTE_CHARS);
+    if (!cleanText) return false;
+    const forUser = userRef.current?.id ?? null;
+    const gen = sessionGenRef.current;
+    if (!forUser) {
+      setNotice({ kind: "info", text: "Sign in to save notes to your account." });
+      return false;
+    }
+    const saved = await api.createLog({ cleanText, logType: TYPED_NOTE, languageCode: languageRef.current.code, mode: "live" });
+    if (sessionGenRef.current !== gen || (userRef.current?.id ?? null) !== forUser) return false;
+    if (!saved.ok) {
+      setNotice({ kind: "error", text: `The note could not be saved: ${saved.error}` });
+      return false;
+    }
+    setLogs((prev) => [toLogEntry(saved.data.log), ...prev]);
+    setNotice({ kind: "info", text: "Note saved." });
+    return true;
+  }, []);
 
   // --- document scan (Document AI) -----------------------------------------
 
@@ -1193,6 +1228,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     sendVoiceCommand,
     quickCoachPrompt,
     dictateLog,
+    addNote,
     scanDocument,
     translateReply,
     parentsCheckIn,

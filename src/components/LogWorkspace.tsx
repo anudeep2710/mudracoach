@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { Mic, Square, Trash2 } from "lucide-react";
-import type { UseCoachResult } from "@/hooks/useCoach";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Mic, Square, Trash2, TrendingUp } from "lucide-react";
+import WeekCard from "@/components/WeekCard";
+import { MAX_NOTE_CHARS, type UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
 import { formatWhen } from "@/lib/format";
+import { formTrendLine, formTrends } from "@/lib/formTrend";
 import { getLanguageByCode, type IndianLanguage } from "@/lib/languages";
 
 interface LogWorkspaceProps {
@@ -18,6 +20,8 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ kind: "log" | "session"; id: string } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -131,6 +135,21 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
     }
   };
 
+  const saveTypedNote = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (savingNote || !noteText.trim()) return;
+    setSavingNote(true);
+    try {
+      const saved = await coach.addNote(noteText);
+      if (saved && mountedRef.current) setNoteText("");
+    } finally {
+      if (mountedRef.current) setSavingNote(false);
+    }
+  };
+
+  // How each movement's form score has moved over its last few saved sets.
+  const trends = useMemo(() => formTrends(coach.sessions), [coach.sessions]);
+
   const totalReps = coach.stats?.totalReps ?? 0;
   const totalSessions = coach.stats?.totalSessions ?? coach.sessions.length;
   const avgForm = coach.stats?.avgFormScore ?? null;
@@ -150,6 +169,9 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
         </p>
       </div>
 
+      {/* This week first: what the user did since Monday, from their saved sets. */}
+      <WeekCard sessions={coach.sessions} />
+
       {/* Stat cards are numbers: a label and a figure */}
       <dl className="grid grid-cols-3 gap-3">
         {stats.map((s) => (
@@ -163,9 +185,9 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
       <section className="card space-y-3 p-5">
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h2 className="section-title">Record a note</h2>
+            <h2 className="section-title">Add a note</h2>
             <p className="text-[13px] text-ink-2">
-              Talk through your sets, soreness or post-workout meals. We tidy the transcript and save it to your log.
+              Talk through your sets, soreness or post-workout meals and we tidy the transcript, or type the note below.
             </p>
           </div>
 
@@ -193,6 +215,23 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
             {micError}
           </p>
         )}
+        {/* Typing works where a microphone does not: a loud gym, a shared room. Saved as written, no AI call. */}
+        <form onSubmit={saveTypedNote} className="flex flex-col gap-2 border-t border-line pt-3 sm:flex-row sm:items-end">
+          <label className="min-w-0 flex-1">
+            <span className="text-[13px] text-ink-2">Type a note</span>
+            <textarea
+              className="field native mt-1"
+              rows={2}
+              maxLength={MAX_NOTE_CHARS}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              placeholder="3 sets of 12 squats. Right knee felt stiff on the last set."
+            />
+          </label>
+          <button type="submit" disabled={savingNote || !noteText.trim()} className="btn btn-secondary btn-lg shrink-0">
+            {savingNote ? "Saving note" : "Save note"}
+          </button>
+        </form>
         {deleteError && (
           <p role="alert" className="text-[13px] text-bad">
             {deleteError}
@@ -203,12 +242,12 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <section className="card p-5 lg:col-span-7">
           <div className="flex items-baseline justify-between">
-            <h2 className="section-title">Voice notes</h2>
+            <h2 className="section-title">Notes</h2>
             <span className="meta">{coach.logs.length}</span>
           </div>
           {coach.logs.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-3">
-              No voice entries yet. Tap Record a note above to log sets, soreness or recovery meals.
+              No notes yet. Record or type one above to log sets, soreness or recovery meals.
             </p>
           ) : (
             <div className="mt-2 divide-y divide-line">
@@ -217,7 +256,7 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
                   <div className="min-w-0">
                     <p className="native text-sm text-ink">{entry.cleanText}</p>
                     <div className="meta mt-1">
-                      {formatWhen(entry.createdAt)} · {getLanguageByCode(entry.languageCode).name}
+                      {formatWhen(entry.createdAt)} · {entry.typed ? "Typed" : getLanguageByCode(entry.languageCode).name}
                     </div>
                   </div>
                   {entry.saved && (
@@ -269,6 +308,16 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
             </p>
           ) : (
             <div className="mt-2 divide-y divide-line">
+              {trends.length > 0 && (
+                <ul className="space-y-1 pb-3" aria-label="Form over your recent sets">
+                  {trends.map((t) => (
+                    <li key={t.exercise} className="flex items-start gap-2 text-[13px] text-ink-2">
+                      <TrendingUp className="mt-0.5 shrink-0 text-ink-3" />
+                      <span>{formTrendLine(t)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {coach.sessions.map((s) => (
                 <div key={s.id} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
@@ -276,8 +325,11 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
                       <span className="truncate text-sm font-medium text-ink">{s.exercise}</span>
                       <span className="figure shrink-0 text-sm text-ink">{s.reps} reps</span>
                     </div>
-                    <div className="meta mt-1 truncate">
+                    {/* Wraps instead of cutting off, so the date is never lost on a narrow screen. */}
+                    <div className="meta mt-1">
                       {s.formScore !== null ? `Form ${Math.round(s.formScore)}% · ` : ""}
+                      {s.avgKneeAngle !== null ? `Knee ${Math.round(s.avgKneeAngle)}° · ` : ""}
+                      {s.avgBackAngle !== null ? `Back ${Math.round(s.avgBackAngle)}° · ` : ""}
                       {s.swappedExercise ? `Swap ${s.swappedExercise} · ` : ""}
                       {formatWhen(s.createdAt)}
                     </div>
