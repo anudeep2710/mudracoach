@@ -40,6 +40,11 @@ export interface UserProfile {
   weightKg: number | null;
   injuryFlags: string[];
   activePhysioNote: string;
+  /** True when a physio note is saved but could not be decrypted. It is never overwritten unless the user writes a new one. */
+  physioNoteUnreadable?: boolean;
+  /** The user's own daily goal. Null means the suggested one (see lib/dailyTarget.ts). */
+  dailyTargetSets: number | null;
+  dailyTargetReps: number | null;
   onboardingComplete: boolean;
   createdAt: string;
   updatedAt: string;
@@ -65,9 +70,14 @@ export type ProfilePatch = Partial<
     | "weightKg"
     | "injuryFlags"
     | "activePhysioNote"
+    | "dailyTargetSets"
+    | "dailyTargetReps"
     | "onboardingComplete"
   >
 >;
+
+/** "camera" = counted by Spotter. "manual" = typed in by the user, so it has no form score or angles. */
+export type SetSource = "camera" | "manual";
 
 export interface WorkoutSession {
   id: string;
@@ -78,6 +88,7 @@ export interface WorkoutSession {
   avgBackAngle: number | null;
   formScore: number | null;
   swappedExercise: string | null;
+  source: SetSource;
   languageCode: string;
   mode: RecordMode;
   createdAt: string;
@@ -105,6 +116,8 @@ export interface DocumentScan {
   docType: string;
   title: string;
   extractedText: string;
+  /** True when the saved text could not be decrypted; `extractedText` is then empty. */
+  textUnreadable?: boolean;
   redFlags: string[];
   guidance: string[];
   /** The checked results and suggestions of a lab report, so the scan can be opened again. Null for other documents and older scans. */
@@ -136,6 +149,48 @@ export type NewWorkoutSession = Omit<WorkoutSession, "id" | "userId" | "createdA
 export type NewPrismEvent = Omit<PrismEvent, "id" | "userId" | "createdAt">;
 export type NewDocumentScan = Omit<DocumentScan, "id" | "userId" | "createdAt">;
 export type NewVoiceLog = Omit<VoiceLog, "id" | "userId" | "createdAt">;
+
+/** One signed-in device, as its owner sees it. Never carries the token or its hash. */
+export interface AuthSessionView {
+  id: string;
+  /** For example "Chrome on Android". Null for a sign-in made before this was kept. */
+  device: string | null;
+  /** The first part of the address only, for example "203.0.x.x". */
+  ipHint: string | null;
+  createdAt: string;
+  lastSeenAt: string | null;
+  isCurrent: boolean;
+}
+
+export const AUDIT_EVENTS = [
+  "signup",
+  "signin_failed",
+  "session_revoked",
+  "scan_deleted",
+  "admin_stepup_ok",
+  "admin_stepup_failed",
+  "admin_probe",
+] as const;
+export type AuditEvent = (typeof AUDIT_EVENTS)[number];
+
+export interface AuditLog {
+  id: string;
+  actorUserId: string | null;
+  /** Masked email of the account, when it still exists. */
+  actor: string | null;
+  eventType: string;
+  ipHint: string | null;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface NewAuditLog {
+  actorUserId: string | null;
+  eventType: AuditEvent;
+  ipHint: string | null;
+  /** Short and free of private content: no full email, password, note or scan text. */
+  detail: string | null;
+}
 
 /** Per-account AI call allowance returned to the signed-in user (never exposes other users). */
 export interface UserQuota {

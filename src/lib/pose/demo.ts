@@ -4,7 +4,7 @@
 // so the silhouette, the overlay numbers and the telemetry can never drift apart.
 
 import { LANDMARK_COUNT, LM, type Point, type PoseLandmark } from "./angles";
-import { parseInjuryFlags, squatKneeLimit, type ExerciseName } from "./rules";
+import { parseInjuryFlags, PUSHUP_ELBOW_PROTECTED, squatKneeLimit, type ExerciseName } from "./rules";
 
 export type DemoScenario = "good" | "drift";
 
@@ -66,10 +66,12 @@ function squatJoints(depth: number, scenario: DemoScenario, flags: readonly stri
 
 // --- Pushup -----------------------------------------------------------------
 
-function pushupJoints(depth: number, scenario: DemoScenario): SideJoints {
+function pushupJoints(depth: number, scenario: DemoScenario, flags: readonly string[]): SideJoints {
   const upper = 0.14;
   const fore = 0.13;
-  const elbowAngle = 168 - depth * (168 - 85);
+  // Flagged shoulders: the "good" figure stays above the protected depth but still low enough to count as a rep.
+  const bottomElbow = scenario === "good" && parseInjuryFlags(flags).shoulders ? PUSHUP_ELBOW_PROTECTED.drift + 5 : 85;
+  const elbowAngle = 168 - depth * (168 - bottomElbow);
   const reach = Math.sqrt(upper * upper + fore * fore - 2 * upper * fore * Math.cos(elbowAngle * RAD));
 
   const wrist: Point = { x: 0.2, y: FLOOR_Y };
@@ -169,7 +171,7 @@ export function demoLandmarks(
     exercise === "Squat"
       ? squatJoints(cycle(timeMs, 4000), scenario, injuryFlags)
       : exercise === "Pushup"
-      ? pushupJoints(cycle(timeMs, 3200), scenario)
+      ? pushupJoints(cycle(timeMs, 3200), scenario, injuryFlags)
       : exercise === "Surya Namaskar"
       ? suryaJoints(timeMs, scenario)
       : deskJoints(timeMs, scenario);

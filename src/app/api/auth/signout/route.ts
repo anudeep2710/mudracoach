@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clearSessionCookie, getSessionToken, revokeSession } from "@/lib/auth";
+import { clearSessionCookie, clearStepUpCookie, getSessionToken, revokeSession } from "@/lib/auth";
 import { assertSameOrigin, handle } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +13,7 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({ ok: true });
     // Clear the cookie no matter what, so the browser is signed out even if the database is down.
     clearSessionCookie(res);
+    clearStepUpCookie(res);
     try {
       const token = await getSessionToken(req);
       if (token) await revokeSession(token);

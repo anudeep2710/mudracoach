@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, stepUpExpiry } from "@/lib/auth";
+import { TARGET_REPS_RANGE, TARGET_SETS_RANGE } from "@/lib/dailyTarget";
 import { isSupportedLanguage } from "@/lib/languages";
 import { DB_WRITE_LIMIT, rateLimit } from "@/lib/rateLimit";
 import {
@@ -16,13 +17,13 @@ import {
 // Small shared helpers for the non-Sarvam API routes (auth, profile, CRUD).
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string) {
     super(message);
   }
 }
 
-export function jsonError(status: number, message: string): NextResponse {
-  return NextResponse.json({ error: message }, { status });
+export function jsonError(status: number, message: string, code?: string): NextResponse {
+  return NextResponse.json({ error: message, ...(code ? { code } : {}) }, { status });
 }
 
 /** Runs a handler; turns HttpError into its status and anything else into a generic 500 (details stay in logs). */
@@ -30,7 +31,7 @@ export async function handle(fn: () => Promise<NextResponse>): Promise<NextRespo
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof HttpError) return jsonError(err.status, err.message);
+    if (err instanceof HttpError) return jsonError(err.status, err.message, err.code);
     console.error("[api] unhandled error:", err);
     return jsonError(500, "Something went wrong. Please try again.");
   }
@@ -46,6 +47,15 @@ export async function requireAdmin(req: NextRequest): Promise<UserProfile> {
   const user = await requireUser(req);
   if (!user.isAdmin) throw new HttpError(403, "Admin access required.");
   return user;
+}
+
+/** An admin who also confirmed their password in the last 15 minutes. `until` is when that ends. */
+export async function requireStepUp(req: NextRequest): Promise<{ admin: UserProfile; until: string }> {
+  const admin = await requireAdmin(req);
+  const until = await stepUpExpiry(req);
+  // 403, not 401: the session is fine, so the browser must not be signed out.
+  if (!until) throw new HttpError(403, "Confirm your password to open diagnostics.", "stepup_required");
+  return { admin, until };
 }
 
 function firstHeaderValue(value: string | null): string {
@@ -215,6 +225,13 @@ export function parseProfilePatch(body: Record<string, unknown>): ProfilePatch {
   if (body.age !== undefined) patch.age = optionalInt(body.age, 5, 120, "age");
   if (body.heightCm !== undefined) patch.heightCm = optionalInt(body.heightCm, 50, 260, "height", " cm");
   if (body.weightKg !== undefined) patch.weightKg = optionalInt(body.weightKg, 20, 400, "weight", " kg");
+
+  if (body.dailyTargetSets !== undefined) {
+    patch.dailyTargetSets = optionalInt(body.dailyTargetSets, TARGET_SETS_RANGE.min, TARGET_SETS_RANGE.max, "daily sets");
+  }
+  if (body.dailyTargetReps !== undefined) {
+    patch.dailyTargetReps = optionalInt(body.dailyTargetReps, TARGET_REPS_RANGE.min, TARGET_REPS_RANGE.max, "daily reps");
+  }
 
   if (body.injuryFlags !== undefined) {
     const v = asStringArray(body.injuryFlags, 12, 60);

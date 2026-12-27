@@ -17,6 +17,8 @@ export interface PoseTelemetry {
   formHint: string;
   /** True when thresholds were tightened by the user's injury flags. */
   personalized: boolean;
+  /** A reminder for a flagged joint the camera cannot judge. Shown, never spoken. */
+  advisory: string | null;
   primaryMetricLabel: string;
   primaryMetricValue: number | null;
   secondaryMetricLabel: string;
@@ -44,6 +46,7 @@ export function initialTelemetry(exercise: ExerciseName, source: PoseSource = "d
     cueKey: "body_not_visible",
     formHint: "",
     personalized: false,
+    advisory: null,
     primaryMetricLabel: "",
     primaryMetricValue: null,
     secondaryMetricLabel: "",
@@ -74,6 +77,7 @@ export function buildTelemetry(
     cueKey: evaluation.cueKey,
     formHint: evaluation.formHint,
     personalized: evaluation.personalized,
+    advisory: evaluation.advisory,
     primaryMetricLabel: evaluation.primaryMetricLabel,
     primaryMetricValue: evaluation.primaryMetricValue,
     secondaryMetricLabel: evaluation.secondaryMetricLabel,

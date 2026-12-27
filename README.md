@@ -65,9 +65,9 @@ npm run dev
 The app runs immediately with zero env vars (using honest preview envelopes and an in-memory dev store) and activates live Sarvam APIs + Neon PostgreSQL as soon as `SARVAM_API_KEY` and `DATABASE_URL` are set.
 
 ### 2. Provision Neon PostgreSQL
-See **[db/NEON_SETUP.md](./db/NEON_SETUP.md)** and **[db/schema.sql](./db/schema.sql)** for the 7-table schema (`users`, `auth_sessions`, `workout_sessions`, `prism_events`, `document_scans`, `voice_logs`, `ai_usage_daily`) and `/api/db/health` verification.
+See **[db/NEON_SETUP.md](./db/NEON_SETUP.md)** and **[db/schema.sql](./db/schema.sql)** for the 8-table schema (`users`, `auth_sessions`, `workout_sessions`, `prism_events`, `document_scans`, `voice_logs`, `ai_usage_daily`, `audit_logs`) and `/api/db/health` verification.
 
 ### 3. Deploy to Vercel
 1. Import the GitHub repository in [vercel.com/new](https://vercel.com/new).
-2. Add Environment Variables: `SARVAM_API_KEY`, `DATABASE_URL`, and `ADMIN_EMAIL` (optional override).
+2. Add Environment Variables: `SARVAM_API_KEY`, `DATABASE_URL`, and `ADMIN_EMAIL` (optional override). Set `APP_ENCRYPTION_KEY` to encrypt saved scan text and physio notes (see `.env.example`).
 3. Deploy and verify `GET /api/db/health` (as admin) returns `{ storage: "neon", tablesReady: true, sarvamConfigured: true }`.

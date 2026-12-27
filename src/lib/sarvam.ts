@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { safeExternalFetch } from "@/lib/egress";
 import {
   clientIp,
   rateLimit,
@@ -98,9 +99,12 @@ export async function liveGate(req: NextRequest, user: UserProfile): Promise<Liv
   return { live: true, apiKey };
 }
 
-/** fetch with a hard timeout, so a slow upstream can never hang a route. Throws on timeout/network error. */
+/**
+ * A Sarvam call through the outbound guard (https, listed host, no redirects) with a hard timeout, so a slow
+ * upstream can never hang a route. Rejects on timeout or network error.
+ */
 export function sarvamFetch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  return fetch(`${SARVAM_BASE_URL}${path}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  return safeExternalFetch(`${SARVAM_BASE_URL}${path}`, init, timeoutMs);
 }
 
 /** Short, user-safe explanation of an upstream failure. Raw upstream bodies stay in the server log. */

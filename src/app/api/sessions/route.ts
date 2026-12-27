@@ -12,6 +12,8 @@ import {
   readJsonBody,
   requireUser,
 } from "@/lib/http";
+import { pinnedExercise } from "@/lib/wger";
+import { isExerciseName } from "@/lib/pose/rules";
 import { getRepository } from "@/lib/repository";
 import type { PrismEvent } from "@/lib/types";
 
@@ -52,6 +54,9 @@ function parseProbabilities(value: unknown): Record<string, number> {
 // { exercise, reps, avgKneeAngle?, avgBackAngle?, formScore? (0-100), swappedExercise?, languageCode?, mode?,
 //   prismEvent?: { exercise?, kneeAngle?, backAngle?, injuryRisk (0-1), formScore (0-1), recommendedAction,
 //                  actionProbabilities?, latencyMs?, mode? } }
+//
+// A set the user types in: { source: "manual", exercise, reps, sets? (1-10) } -> { session, sessions }.
+// It never carries a form score, an angle or a Prism event, because no camera saw it.
 export async function POST(req: NextRequest) {
   return handle(async () => {
     assertSameOrigin(req);
@@ -64,6 +69,30 @@ export async function POST(req: NextRequest) {
 
     const reps = body.reps === undefined ? 0 : asNumber(body.reps, 0, 10000);
     if (reps === null) throw new HttpError(400, "reps must be a number between 0 and 10000.");
+
+    if (body.source === "manual") {
+      const name = isExerciseName(exercise) ? exercise : pinnedExercise(exercise);
+      if (!name) throw new HttpError(400, "Choose an exercise from the list.");
+      const count = body.sets === undefined ? 1 : asNumber(body.sets, 1, 10);
+      if (count === null || !Number.isInteger(count)) throw new HttpError(400, "Sets must be a whole number between 1 and 10.");
+      if (reps > 500 || reps < 1) throw new HttpError(400, "Reps must be between 1 and 500.");
+      const sessions = await getRepository().createWorkoutSessions(
+        user.id,
+        {
+          exercise: name,
+          reps,
+          avgKneeAngle: null,
+          avgBackAngle: null,
+          formScore: null,
+          swappedExercise: null,
+          source: "manual",
+          languageCode: user.preferredLanguage,
+          mode: "preview",
+        },
+        count
+      );
+      return NextResponse.json({ session: sessions[0], sessions, prismEvent: null }, { status: 201 });
+    }
 
     // Validate the optional prism event before writing anything, so a bad payload saves nothing.
     let prismInput: {
@@ -110,6 +139,7 @@ export async function POST(req: NextRequest) {
       avgBackAngle: optionalNumber(body.avgBackAngle, 0, 360, "avgBackAngle"),
       formScore: optionalNumber(body.formScore, 0, 100, "formScore"),
       swappedExercise: asString(body.swappedExercise, 120),
+      source: "camera",
       languageCode: asLanguage(body.languageCode, user.preferredLanguage),
       mode: asMode(body.mode),
     });

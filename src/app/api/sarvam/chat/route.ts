@@ -50,7 +50,11 @@ function profileBlock(user: UserProfile | null): string {
     return "Athlete profile: not signed in. No injuries, physio note or diet are known, so ask before assuming and keep advice conservative.";
   }
   const injuries = user.injuryFlags.length ? user.injuryFlags.join(", ").replace(/<\//g, "&lt;/") : "none reported";
-  const physio = user.activePhysioNote ? user.activePhysioNote.slice(0, 1200).replace(/<\//g, "&lt;/") : "none";
+  const physio = user.activePhysioNote
+    ? user.activePhysioNote.slice(0, 1200).replace(/<\//g, "&lt;/")
+    : user.physioNoteUnreadable
+    ? "a note is saved but could not be read just now, so assume there are restrictions and keep advice gentle"
+    : "none";
   const safeName = user.fullName.replace(/<\//g, "&lt;/");
   const body = [
     user.age !== null ? `age ${user.age}` : "",

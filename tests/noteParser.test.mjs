@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseNote } from "../src/lib/noteParser.ts";
+
+const sets = (note) => parseNote(note).sets.map((s) => `${s.sets}x${s.reps} ${s.exercise}`);
+const sore = (note) => parseNote(note).soreJoints;
+
+test("sets", () => {
+  for (const [note, want] of [
+    ["3 sets of 12 squats. Right knee felt stiff on the last set.", ["3x12 Squat"]],
+    ["3x12 squats", ["3x12 Squat"]],
+    ["3 × 12 push-ups", ["3x12 Pushup"]],
+    ["did 4 X 10 Push ups and 20 lunges", ["4x10 Pushup", "1x20 Lunge"]],
+    ["15 squats", ["1x15 Squat"]],
+    ["12 reps of goblet squats", ["1x12 Goblet squat"]],
+    ["squats 3x12", ["3x12 Squat"]],
+    ["three sets of twelve squats", ["3x12 Squat"]],
+    ["5 surya namaskar", ["1x5 Surya Namaskar"]],
+    ["2 sets of 10 glute bridges, 3 x 8 bench press", ["2x10 Glute bridge", "3x8 Bench press"]],
+    ["3x12 squats 3x10 lunges", ["3x12 Squat", "3x10 Lunge"]],
+    ["bench press 3x60 kg", []], ["3 x 12 kg", []], ["squats felt good", []], ["Skipped 3x12 squats", []],
+    ["Tomorrow 3x12 squats", []], ["0 squats", []], ["99 x 12 squats", []], ["", []],
+  ]) assert.deepEqual(sets(note), want, note);
+});
+
+test("sore joints", () => {
+  for (const [note, want] of [
+    ["Right knee felt stiff on the last set", ["Right Knee"]],
+    ["my knees are sore", ["Right Knee", "Left Knee"]],
+    ["left knee hurts, lower back tight", ["Left Knee", "Lower Back"]],
+    ["knee and shoulders are sore", ["Shoulders", "Right Knee", "Left Knee"]],
+    ["neck is stiff and wrists ache", ["Neck", "Wrists"]],
+    ["right knee sore and back is fine", ["Right Knee"]],
+    ["Right knee sore, no back pain", ["Right Knee"]],
+    ["back pain today", ["Lower Back"]],
+    ["kamar mein dard", ["Lower Back"]],
+    ["कमर में दर्द है", ["Lower Back"]],
+    ["no knee pain", []], ["shoulders felt strong", []], ["knee pain is gone", []], ["pain free wrists", []],
+    ["came back sore", []], ["upper back sore", []], ["knee didn't hurt", []], ["quads sore", []],
+  ]) assert.deepEqual(sore(note).sort(), [...want].sort(), note);
+});

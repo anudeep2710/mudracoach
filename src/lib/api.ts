@@ -12,6 +12,7 @@ import type { OutdoorNow } from "@/lib/outdoor";
 import type { ExerciseGuide, ExerciseMuscle } from "@/lib/wger";
 import type { Band, FoodAnswer, FoodNutrient, FoodProduct, NutrientKey } from "@/lib/openFoodFacts";
 import type {
+  AuthSessionView,
   DocumentScan,
   PrismEvent,
   ProfilePatch,
@@ -32,6 +33,8 @@ export interface ApiFailure {
   /** HTTP status, or 0 when the request never reached the server. */
   status: number;
   error: string;
+  /** A short machine-readable reason, when the server gives one. */
+  code?: string;
 }
 
 export type ApiResult<T> = { ok: true; status: number; data: T } | ApiFailure;
@@ -87,7 +90,7 @@ export function clip(value: string, max: number): string {
   return value.trim().slice(0, max);
 }
 
-// A 401 from any route other than /api/auth/* means the session cookie is missing, expired or revoked.
+// A 401 from any route other than sign-in, sign-up, sign-out and /me means the session cookie is missing, expired or revoked.
 // (Sign-in itself answers 401 for a wrong password, which is not a lost session.)
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
@@ -115,7 +118,7 @@ async function request(path: string, init?: RequestInit): Promise<ApiResult<unkn
     body = null;
   }
 
-  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+  if (res.status === 401 && (!path.startsWith("/api/auth/") || path === "/api/auth/sessions")) {
     unauthorizedListeners.forEach((listener) => listener());
   }
 
@@ -161,6 +164,9 @@ function toUser(raw: unknown): UserProfile | null {
     weightKg: num(raw.weightKg),
     injuryFlags: strArray(raw.injuryFlags),
     activePhysioNote: str(raw.activePhysioNote),
+    physioNoteUnreadable: bool(raw.physioNoteUnreadable),
+    dailyTargetSets: num(raw.dailyTargetSets),
+    dailyTargetReps: num(raw.dailyTargetReps),
     onboardingComplete: bool(raw.onboardingComplete),
     createdAt: str(raw.createdAt),
     updatedAt: str(raw.updatedAt),
@@ -178,6 +184,7 @@ function toSession(raw: unknown): WorkoutSession | null {
     avgBackAngle: num(raw.avgBackAngle),
     formScore: num(raw.formScore),
     swappedExercise: strOrNull(raw.swappedExercise),
+    source: raw.source === "manual" ? "manual" : "camera",
     languageCode: str(raw.languageCode, "hi-IN"),
     mode: mode(raw.mode),
     createdAt: str(raw.createdAt),
@@ -221,6 +228,7 @@ function toScan(raw: unknown): DocumentScan | null {
     docType: str(raw.docType),
     title: str(raw.title),
     extractedText: str(raw.extractedText),
+    textUnreadable: bool(raw.textUnreadable),
     redFlags: strArray(raw.redFlags),
     guidance: strArray(raw.guidance),
     insights: scanInsights(raw.insights),
@@ -439,6 +447,43 @@ export async function signOut(): Promise<ApiResult<{ ok: boolean }>> {
   return { ok: true, status: res.status, data: { ok: true } };
 }
 
+/** GET /api/auth/sessions -> this user's signed-in devices, the current one first. */
+export async function listDevices(): Promise<ApiResult<{ sessions: AuthSessionView[] }>> {
+  const res = await request("/api/auth/sessions");
+  if (!res.ok) return res;
+  const body = isRecord(res.data) ? res.data : {};
+  const sessions = list(body.sessions, (raw): AuthSessionView | null =>
+    isRecord(raw) && typeof raw.id === "string"
+      ? {
+          id: raw.id,
+          device: strOrNull(raw.device),
+          ipHint: strOrNull(raw.ipHint),
+          createdAt: str(raw.createdAt),
+          lastSeenAt: strOrNull(raw.lastSeenAt),
+          isCurrent: bool(raw.isCurrent),
+        }
+      : null
+  );
+  return { ok: true, status: res.status, data: { sessions } };
+}
+
+/** DELETE /api/auth/sessions: signs out one other device, or all of them. */
+export async function endDevices(which: { id: string } | { others: true }): Promise<ApiResult<{ ended: number }>> {
+  const res = await request("/api/auth/sessions", jsonInit("DELETE", which));
+  if (!res.ok) return res;
+  return { ok: true, status: res.status, data: { ended: isRecord(res.data) ? num(res.data.ended) ?? 0 : 0 } };
+}
+
+/** POST /api/admin/verify: confirms the admin's password for 15 minutes. */
+export async function confirmAdmin(password: string): Promise<ApiResult<unknown>> {
+  return request("/api/admin/verify", jsonInit("POST", { password }));
+}
+
+/** POST /api/admin/probe: allowed and recorded before each live check. */
+export async function startProbe(product: string): Promise<ApiResult<unknown>> {
+  return request("/api/admin/probe", jsonInit("POST", { product }));
+}
+
 // ---------------------------------------------------------------------------
 // Profile
 // ---------------------------------------------------------------------------
@@ -578,6 +623,18 @@ export async function createSession(
   const session = toSession(body.session);
   if (!session) return malformed(res.status);
   return { ok: true, status: res.status, data: { session, prismEvent: toPrismEvent(body.prismEvent) } };
+}
+
+/** POST /api/sessions for sets the user types in. No camera, no AI call. All the sets are saved, or none. */
+export async function createManualSets(input: {
+  exercise: string;
+  reps: number;
+  sets: number;
+}): Promise<ApiResult<{ sessions: WorkoutSession[] }>> {
+  const res = await request("/api/sessions", jsonInit("POST", { ...input, source: "manual" }));
+  if (!res.ok) return res;
+  const sessions = list(isRecord(res.data) ? res.data.sessions : null, toSession);
+  return sessions.length ? { ok: true, status: res.status, data: { sessions } } : malformed(res.status);
 }
 
 async function remove(path: string): Promise<ApiResult<{ ok: boolean }>> {

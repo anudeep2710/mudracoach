@@ -4,6 +4,9 @@
 // Privacy: the place is rounded to one decimal of a degree (about 11 km) before it is used, and only
 // those two rounded numbers are sent. Nothing about the user goes with them.
 
+import { safeExternalFetch } from "./egress";
+import { createSingleFlight } from "./singleFlight";
+
 export type OutdoorLevel = "good" | "care" | "avoid";
 
 export interface OutdoorNow {
@@ -71,13 +74,10 @@ const FAILED_TTL_MS = 2 * 60 * 1000;
 const MAX_CACHED = 500;
 
 const cache = new Map<string, { value: OutdoorNow | null; expires: number }>();
+const flight = createSingleFlight<OutdoorNow | null>();
 
 async function getJson(url: string): Promise<unknown> {
-  const res = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: { Accept: "application/json" },
-  });
+  const res = await safeExternalFetch(url, { headers: { Accept: "application/json" } }, TIMEOUT_MS);
   if (!res.ok) throw new Error(`status ${res.status}`);
   return res.json();
 }
@@ -93,6 +93,14 @@ export async function outdoorNow(
   const key = `${place.lat.toFixed(1)},${place.lon.toFixed(1)}`;
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit.value;
+  return flight.run(`${urls.air}|${key}`, () => fetchOutdoor(key, place, urls));
+}
+
+async function fetchOutdoor(
+  key: string,
+  place: { lat: number; lon: number },
+  urls: { air: string; weather: string }
+): Promise<OutdoorNow | null> {
   let value: OutdoorNow | null = null;
   try {
     const at = `latitude=${place.lat.toFixed(1)}&longitude=${place.lon.toFixed(1)}`;

@@ -10,6 +10,7 @@ import {
   setSessionCookie,
   toPublicUser,
 } from "@/lib/auth";
+import { audit } from "@/lib/audit";
 import { asString, assertSameOrigin, handle, HttpError, readJsonBody } from "@/lib/http";
 import { clientIp, rateLimit, SIGNUP_IP_LIMIT } from "@/lib/rateLimit";
 import { getRepository, isUniqueViolation } from "@/lib/repository";
@@ -81,7 +82,8 @@ export async function POST(req: NextRequest) {
     } else if (oldToken) {
       await revokeSession(oldToken);
     }
-    const token = await createSession(record.id);
+    const token = await createSession(record.id, req);
+    await audit(req, "signup", record.id);
 
     const res = NextResponse.json({ user: toPublicUser(record), upgradedFromGuest }, { status: 201 });
     setSessionCookie(res, token);

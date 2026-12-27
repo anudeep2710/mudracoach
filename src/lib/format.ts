@@ -14,17 +14,35 @@ export function lowerList(values: readonly string[]): string {
   return values.map((v) => v.toLowerCase()).join(", ");
 }
 
-/** One date format across the app: "25 Dec, 07:42". */
-export function formatWhen(iso: string): string {
-  const date = new Date(iso);
+// Dates and times. One Indian English style everywhere. The user's own screens use the time zone of their
+// device; the admin page passes IST, because the AI limits and the usage day are counted in IST.
+
+export const IST = "Asia/Kolkata";
+
+function show(value: string | Date, options: Intl.DateTimeFormatOptions, timeZone?: string): string {
+  const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("en-IN", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  return date.toLocaleString("en-IN", { ...options, timeZone });
+}
+
+/** "25 Dec, 07:42" */
+export function formatWhen(value: string | Date, timeZone?: string): string {
+  return show(value, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, timeZone);
+}
+
+/** "25 Dec 2026" */
+export function formatDate(value: string | Date, timeZone?: string): string {
+  return show(value, { day: "numeric", month: "short", year: "numeric" }, timeZone);
+}
+
+/** "25 Dec" */
+export function formatDay(value: string | Date, timeZone?: string): string {
+  return show(value, { day: "numeric", month: "short" }, timeZone);
+}
+
+/** "07:42" */
+export function formatTime(value: string | Date, timeZone?: string): string {
+  return show(value, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, timeZone);
 }
 
 /** "Anudeep Rao" -> "AR" */

@@ -11,6 +11,7 @@ import {
   thrownFailureReason,
   upstreamFailureReason,
 } from "@/lib/sarvam";
+import { createSingleFlight } from "@/lib/singleFlight";
 import { voiceStyle } from "@/lib/voiceStyle";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,10 @@ export const maxDuration = 30;
 
 // Cache synthesized voice cues so repeated form corrections don't spend credits again.
 const ttsCache = new BoundedCache<{ audioBase64: string; model: string }>(120);
+
+/** Audio, or the reason there is none. A refusal belongs to the caller who was refused, not to anyone waiting. */
+type Synthesis = { audioBase64: string; model: string } | { reason: string; refused: boolean };
+const ttsFlight = createSingleFlight<Synthesis>();
 
 interface TtsData {
   /** Base64 audio from Bulbul, or null when no audio was synthesized. */
@@ -82,55 +87,73 @@ export async function POST(req: NextRequest) {
         latencyMs: Date.now() - startedAt,
       });
 
-    const gate = await liveGate(req, user);
-    if (!gate.live) return preview(gate.reason);
+    let led = false;
+    const synthesize = async (): Promise<Synthesis> => {
+      led = true;
+      const gate = await liveGate(req, user);
+      if (!gate.live) return { reason: gate.reason, refused: true };
 
-    const post = (payload: Record<string, unknown>) =>
-      sarvamFetch(
-        "/text-to-speech",
-        { method: "POST", headers: sarvamHeaders(gate.apiKey, "application/json"), body: JSON.stringify(payload) },
-        15000
-      );
+      const post = (payload: Record<string, unknown>) =>
+        sarvamFetch(
+          "/text-to-speech",
+          { method: "POST", headers: sarvamHeaders(gate.apiKey, "application/json"), body: JSON.stringify(payload) },
+          15000
+        );
 
-    // The normal pace is left out, so the request is exactly what it was before styles existed.
-    const paceField = pace === 1 ? {} : { pace };
+      // The normal pace is left out, so the request is exactly what it was before styles existed.
+      const paceField = pace === 1 ? {} : { pace };
 
-    try {
-      let model = "bulbul:v4-flash";
-      let res = await post({
-        text,
-        target_language_code: lang.code,
-        model,
-        speaker: lang.speakerV4,
-        ...paceField,
-      });
-
-      // Fall back to bulbul:v3 when the v4 model or speaker is rejected (not for auth or quota errors).
-      if (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 429) {
-        model = "bulbul:v3";
-        res = await post({
+      try {
+        let model = "bulbul:v4-flash";
+        let res = await post({
           text,
           target_language_code: lang.code,
           model,
-          speaker: lang.speakerV3,
+          speaker: lang.speakerV4,
           ...paceField,
         });
+
+        // Fall back to bulbul:v3 when the v4 model or speaker is rejected (not for auth or quota errors).
+        if (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 429) {
+          model = "bulbul:v3";
+          res = await post({
+            text,
+            target_language_code: lang.code,
+            model,
+            speaker: lang.speakerV3,
+            ...paceField,
+          });
+        }
+
+        if (!res.ok) return { reason: await upstreamFailureReason("Bulbul text-to-speech", res), refused: false };
+
+        const audioBase64 = readAudio(await res.json());
+        if (!audioBase64) return { reason: "Bulbul text-to-speech returned no audio.", refused: false };
+
+        ttsCache.set(cacheKey, { audioBase64, model });
+        return { audioBase64, model };
+      } catch (err) {
+        return { reason: thrownFailureReason("Bulbul text-to-speech", err), refused: false };
       }
+    };
 
-      if (!res.ok) return preview(await upstreamFailureReason("Bulbul text-to-speech", res));
+    // The same words asked for twice at once are spoken once: later callers wait for the first caller's audio
+    // and spend nothing. If the first caller was refused (their own limit), the next one tries with theirs.
+    let result = await ttsFlight.run(cacheKey, synthesize);
+    while (!led && "reason" in result && result.refused) result = await ttsFlight.run(cacheKey, synthesize);
 
-      const audioBase64 = readAudio(await res.json());
-      if (!audioBase64) return preview("Bulbul text-to-speech returned no audio.");
-
-      ttsCache.set(cacheKey, { audioBase64, model });
-
-      return sarvamResponse<TtsData>({
-        mode: "live",
-        data: { audioBase64, browserSpeechFallback: false, text, languageCode: lang.code, model, cached: false },
-        latencyMs: Date.now() - startedAt,
-      });
-    } catch (err) {
-      return preview(thrownFailureReason("Bulbul text-to-speech", err));
-    }
+    if ("reason" in result) return preview(result.reason);
+    return sarvamResponse<TtsData>({
+      mode: "live",
+      data: {
+        audioBase64: result.audioBase64,
+        browserSpeechFallback: false,
+        text,
+        languageCode: lang.code,
+        model: result.model,
+        cached: !led,
+      },
+      latencyMs: Date.now() - startedAt,
+    });
   });
 }

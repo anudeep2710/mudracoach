@@ -10,7 +10,8 @@ import {
 } from "@/lib/auth";
 import { asString, assertSameOrigin, handle, HttpError, readJsonBody } from "@/lib/http";
 import { clientIp, rateLimit, SIGNIN_EMAIL_LIMIT } from "@/lib/rateLimit";
-import { getRepository } from "@/lib/repository";
+import { audit } from "@/lib/audit";
+import { getRepository, maskEmail } from "@/lib/repository";
 
 export const dynamic = "force-dynamic";
 
@@ -44,11 +45,15 @@ export async function POST(req: NextRequest) {
       ? await verifyPassword(password, record.passwordHash)
       : await verifyDummyPassword(password);
     // Same message for "no such account" and "wrong password" so emails cannot be probed.
-    if (!record || !passwordOk) throw new HttpError(401, "Incorrect email or password.");
+    if (!record || !passwordOk) {
+      // Logged the same way for both, so neither the answer nor its timing says whether the account exists.
+      await audit(req, "signin_failed", null, maskEmail(email));
+      throw new HttpError(401, "Incorrect email or password.");
+    }
 
     const oldToken = await getSessionToken(req);
     if (oldToken) await revokeSession(oldToken); // e.g. a guest session being replaced
-    const token = await createSession(record.id);
+    const token = await createSession(record.id, req);
 
     const res = NextResponse.json({ user: toPublicUser(record) });
     setSessionCookie(res, token);

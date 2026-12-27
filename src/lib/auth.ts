@@ -1,11 +1,16 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
+import { deviceName, maskIp } from "@/lib/device";
+import { clientIp } from "@/lib/rateLimit";
 import { getRepository } from "@/lib/repository";
 import type { UserProfile, UserRecord } from "@/lib/types";
 
 export const SESSION_COOKIE = "mudra_session";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+/** Proof that the admin typed their password in the last 15 minutes. Sent to the admin routes only. */
+export const STEP_UP_COOKIE = "mudra_admin_stepup";
+const STEP_UP_TTL_SECONDS = 15 * 60;
 const SCRYPT_KEY_LENGTH = 64;
 const DEFAULT_ADMIN_EMAIL = "anudeepbatchu10@gmail.com";
 
@@ -70,10 +75,13 @@ export function hashToken(rawToken: string): string {
 }
 
 /** Creates a session row and returns the raw token (to be put in the cookie, never stored). */
-export async function createSession(userId: string): Promise<string> {
+export async function createSession(userId: string, req: NextRequest): Promise<string> {
   const rawToken = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
-  await getRepository().createAuthSession(userId, hashToken(rawToken), expiresAt);
+  await getRepository().createAuthSession(userId, hashToken(rawToken), expiresAt, {
+    device: deviceName(req.headers.get("user-agent")),
+    ipHint: maskIp(clientIp(req)),
+  });
   return rawToken;
 }
 
@@ -108,6 +116,45 @@ export function clearSessionCookie(res: NextResponse): void {
     path: "/",
     maxAge: 0,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Admin step-up: a second random token, tied to one session row and good for 15 minutes
+// ---------------------------------------------------------------------------
+
+const TOKEN_RE = /^[a-f0-9]{64}$/;
+
+function writeStepUpCookie(res: NextResponse, value: string, maxAge: number): void {
+  res.cookies.set({
+    name: STEP_UP_COOKIE,
+    value,
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    path: "/api/admin",
+    maxAge,
+  });
+}
+
+/** Marks this session as confirmed and sets the cookie. Returns when it ends, or null if it could not be stored. */
+export async function startStepUp(res: NextResponse, sessionToken: string): Promise<string | null> {
+  const raw = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + STEP_UP_TTL_SECONDS * 1000);
+  if (!(await getRepository().setStepUp(hashToken(sessionToken), hashToken(raw), expiresAt))) return null;
+  writeStepUpCookie(res, raw, STEP_UP_TTL_SECONDS);
+  return expiresAt.toISOString();
+}
+
+export function clearStepUpCookie(res: NextResponse): void {
+  writeStepUpCookie(res, "", 0);
+}
+
+/** When the admin's confirmation ends, or null when there is none. The cookie works only with the session it was made for. */
+export async function stepUpExpiry(req: NextRequest): Promise<string | null> {
+  const token = await getSessionToken(req);
+  const raw = req.cookies.get(STEP_UP_COOKIE)?.value;
+  if (!token || !raw || !TOKEN_RE.test(raw)) return null;
+  return getRepository().getStepUpExpiry(hashToken(token), hashToken(raw));
 }
 
 /** Raw session token from the request (or from next/headers when no request is passed). */

@@ -1,8 +1,12 @@
 import { randomUUID } from "crypto";
-import { isNeonConfigured, query } from "@/lib/db";
+import { decryptField, encryptField } from "@/lib/cryptoBox";
+import { ensureSchema, isNeonConfigured, query } from "@/lib/db";
 import { normalizeInsights, type ReportInsights } from "@/lib/labInsights";
 import type {
+  AuditLog,
+  AuthSessionView,
   DocumentScan,
+  NewAuditLog,
   NewDocumentScan,
   NewPrismEvent,
   NewVoiceLog,
@@ -35,6 +39,12 @@ export interface GuestUpgrade {
   fullName: string;
 }
 
+/** Where a sign-in came from, already shortened and masked (see lib/device.ts). */
+export interface DeviceInfo {
+  device: string | null;
+  ipHint: string | null;
+}
+
 export interface Repository {
   createUser(input: NewUser): Promise<UserRecord>;
   getUserById(id: string): Promise<UserRecord | null>;
@@ -43,13 +53,28 @@ export interface Repository {
   /** Turns a guest into a real account in place. Returns null if the user is not a guest. */
   upgradeGuest(id: string, input: GuestUpgrade): Promise<UserRecord | null>;
 
-  createAuthSession(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+  createAuthSession(userId: string, tokenHash: string, expiresAt: Date, device: DeviceInfo): Promise<void>;
   getUserByTokenHash(tokenHash: string): Promise<UserRecord | null>;
   deleteAuthSession(tokenHash: string): Promise<void>;
   /** Deletes every auth session of this user (all devices and tabs). */
   revokeAllUserSessions(userId: string): Promise<void>;
+  /** This user's signed-in devices, the current one first, then the most recently used. */
+  listAuthSessions(userId: string, currentTokenHash: string): Promise<AuthSessionView[]>;
+  /** Ends one of this user's sessions, never the current one. */
+  deleteAuthSessionById(userId: string, id: string, currentTokenHash: string): Promise<boolean>;
+  /** Ends every session of this user except the current one. Returns how many. */
+  deleteOtherAuthSessions(userId: string, currentTokenHash: string): Promise<number>;
+  /** Records on this session that the admin confirmed their password. */
+  setStepUp(tokenHash: string, stepUpHash: string, expiresAt: Date): Promise<boolean>;
+  /** When the confirmation ends, or null when there is none for this session and cookie. */
+  getStepUpExpiry(tokenHash: string, stepUpHash: string): Promise<string | null>;
+
+  addAuditLog(entry: NewAuditLog): Promise<void>;
+  listAuditLogs(limit?: number): Promise<AuditLog[]>;
 
   createWorkoutSession(userId: string, input: NewWorkoutSession): Promise<WorkoutSession>;
+  /** Saves `count` identical sets together: all of them or none. */
+  createWorkoutSessions(userId: string, input: NewWorkoutSession, count: number): Promise<WorkoutSession[]>;
   listWorkoutSessions(userId: string, limit?: number): Promise<WorkoutSession[]>;
   getWorkoutSession(userId: string, id: string): Promise<WorkoutSession | null>;
   deleteWorkoutSession(userId: string, id: string): Promise<boolean>;
@@ -94,9 +119,21 @@ const PROFILE_COLUMNS: Record<keyof ProfilePatch, string> = {
   weightKg: "weight_kg",
   injuryFlags: "injury_flags",
   activePhysioNote: "active_physio_note",
+  dailyTargetSets: "daily_target_sets",
+  dailyTargetReps: "daily_target_reps",
   onboardingComplete: "onboarding_complete",
 };
 const PROFILE_KEYS = Object.keys(PROFILE_COLUMNS) as (keyof ProfilePatch)[];
+
+/** Audit entries older than this are removed when the admin next opens the log. */
+const AUDIT_KEEP_DAYS = 90;
+
+/** "asha@example.com" -> "as***@example.com": enough to recognise an account, not to harvest it. */
+export function maskEmail(email: string | null | undefined): string | null {
+  if (!email) return null;
+  const at = email.lastIndexOf("@");
+  return at < 1 ? "***" : `${email.slice(0, Math.min(2, at - 1))}***${email.slice(at)}`.slice(0, 120);
+}
 
 // ---------------------------------------------------------------------------
 // Row mapping (Neon)
@@ -154,6 +191,7 @@ function mode(value: unknown): RecordMode {
 }
 
 function mapUser(r: Row): UserRecord {
+  const note = decryptField(str(r.active_physio_note));
   return {
     id: str(r.id),
     email: strOrNull(r.email),
@@ -170,7 +208,10 @@ function mapUser(r: Row): UserRecord {
     heightCm: numOrNull(r.height_cm),
     weightKg: numOrNull(r.weight_kg),
     injuryFlags: stringArray(r.injury_flags),
-    activePhysioNote: str(r.active_physio_note),
+    activePhysioNote: note.text,
+    physioNoteUnreadable: !note.readable,
+    dailyTargetSets: numOrNull(r.daily_target_sets),
+    dailyTargetReps: numOrNull(r.daily_target_reps),
     onboardingComplete: r.onboarding_complete === true,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
@@ -187,6 +228,7 @@ function mapWorkout(r: Row): WorkoutSession {
     avgBackAngle: numOrNull(r.avg_back_angle),
     formScore: numOrNull(r.form_score),
     swappedExercise: strOrNull(r.swapped_exercise),
+    source: r.source === "manual" ? "manual" : "camera",
     languageCode: str(r.language_code, "hi-IN"),
     mode: mode(r.mode),
     createdAt: iso(r.created_at),
@@ -212,12 +254,14 @@ function mapPrism(r: Row): PrismEvent {
 }
 
 function mapScan(r: Row): DocumentScan {
+  const extracted = decryptField(str(r.extracted_text));
   return {
     id: str(r.id),
     userId: str(r.user_id),
     docType: str(r.doc_type, "physio_note"),
     title: str(r.title),
-    extractedText: str(r.extracted_text),
+    extractedText: extracted.text,
+    textUnreadable: !extracted.readable,
     redFlags: stringArray(r.red_flags),
     guidance: stringArray(r.guidance),
     insights: storedInsights(r.insights),
@@ -240,6 +284,29 @@ let insightsColumnMissing = false;
 
 function isMissingColumn(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "42703";
+}
+
+function mapAuthSession(r: Row): AuthSessionView {
+  return {
+    id: str(r.id),
+    device: strOrNull(r.user_agent),
+    ipHint: strOrNull(r.ip_hint),
+    createdAt: iso(r.created_at),
+    lastSeenAt: r.last_seen_at == null ? null : iso(r.last_seen_at),
+    isCurrent: r.is_current === true,
+  };
+}
+
+function mapAudit(r: Row): AuditLog {
+  return {
+    id: str(r.id),
+    actorUserId: strOrNull(r.actor_user_id),
+    actor: maskEmail(strOrNull(r.actor_email)),
+    eventType: str(r.event_type),
+    ipHint: strOrNull(r.ip_hint),
+    detail: strOrNull(r.detail),
+    createdAt: iso(r.created_at),
+  };
 }
 
 function mapLog(r: Row): VoiceLog {
@@ -282,6 +349,16 @@ const neonRepository: Repository = {
   },
 
   async updateUser(id, patch) {
+    if (patch.dailyTargetSets !== undefined || patch.dailyTargetReps !== undefined) {
+      if (!(await ensureSchema())) {
+        // Without the new columns there is nowhere to keep a goal. The rest of the profile must still save.
+        if (patch.dailyTargetSets != null || patch.dailyTargetReps != null) throw new Error("daily target columns are missing");
+        const { dailyTargetSets, dailyTargetReps, ...rest } = patch;
+        void dailyTargetSets;
+        void dailyTargetReps;
+        patch = rest;
+      }
+    }
     const sets: string[] = [];
     const params: unknown[] = [];
     for (const key of PROFILE_KEYS) {
@@ -291,7 +368,7 @@ const neonRepository: Repository = {
         params.push(JSON.stringify(value));
         sets.push(`${PROFILE_COLUMNS[key]} = $${params.length}::jsonb`);
       } else {
-        params.push(value);
+        params.push(key === "activePhysioNote" ? encryptField(String(value)) : value);
         sets.push(`${PROFILE_COLUMNS[key]} = $${params.length}`);
       }
     }
@@ -317,8 +394,16 @@ const neonRepository: Repository = {
     return rows[0] ? mapUser(rows[0]) : null;
   },
 
-  async createAuthSession(userId, tokenHash, expiresAt) {
+  async createAuthSession(userId, tokenHash, expiresAt, device) {
     await query(`DELETE FROM auth_sessions WHERE user_id = $1 AND expires_at <= NOW()`, [userId]);
+    if (await ensureSchema()) {
+      await query(
+        `INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, user_agent, ip_hint, last_seen_at)
+         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        [randomUUID(), userId, tokenHash, expiresAt.toISOString(), device.device, device.ipHint]
+      );
+      return;
+    }
     await query(
       `INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)`,
       [randomUUID(), userId, tokenHash, expiresAt.toISOString()]
@@ -326,14 +411,25 @@ const neonRepository: Repository = {
   },
 
   async getUserByTokenHash(tokenHash) {
+    const upgraded = await ensureSchema();
     const rows = await query<Row>(
-      `SELECT u.* FROM auth_sessions s
+      `SELECT u.*${upgraded ? ", (s.last_seen_at IS NULL OR s.last_seen_at < NOW() - INTERVAL '5 minutes') AS seen_is_old" : ""}
+       FROM auth_sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > NOW()
        LIMIT 1`,
       [tokenHash]
     );
-    return rows[0] ? mapUser(rows[0]) : null;
+    if (!rows[0]) return null;
+    if (rows[0].seen_is_old === true) {
+      // At most one write every five minutes per device. Failing to note the time must not fail the request.
+      try {
+        await query(`UPDATE auth_sessions SET last_seen_at = NOW() WHERE token_hash = $1`, [tokenHash]);
+      } catch (err) {
+        console.error("[auth] could not update last_seen_at:", err instanceof Error ? err.message : err);
+      }
+    }
+    return mapUser(rows[0]);
   },
 
   async deleteAuthSession(tokenHash) {
@@ -344,14 +440,94 @@ const neonRepository: Repository = {
     await query(`DELETE FROM auth_sessions WHERE user_id = $1`, [userId]);
   },
 
+  async listAuthSessions(userId, currentTokenHash) {
+    const extra = (await ensureSchema()) ? "user_agent, ip_hint, last_seen_at," : "";
+    const rows = await query<Row>(
+      `SELECT id, created_at, ${extra} (token_hash = $2) AS is_current
+       FROM auth_sessions
+       WHERE user_id = $1 AND expires_at > NOW()
+       ORDER BY (token_hash = $2) DESC, ${extra ? "last_seen_at DESC NULLS LAST," : ""} created_at DESC
+       LIMIT 50`,
+      [userId, currentTokenHash]
+    );
+    return rows.map(mapAuthSession);
+  },
+
+  async deleteAuthSessionById(userId, id, currentTokenHash) {
+    const rows = await query<Row>(
+      `DELETE FROM auth_sessions WHERE id = $1 AND user_id = $2 AND token_hash <> $3 RETURNING id`,
+      [id, userId, currentTokenHash]
+    );
+    return rows.length > 0;
+  },
+
+  async deleteOtherAuthSessions(userId, currentTokenHash) {
+    const rows = await query<Row>(`DELETE FROM auth_sessions WHERE user_id = $1 AND token_hash <> $2 RETURNING id`, [
+      userId,
+      currentTokenHash,
+    ]);
+    return rows.length;
+  },
+
+  async setStepUp(tokenHash, stepUpHash, expiresAt) {
+    if (!(await ensureSchema())) return false;
+    const rows = await query<Row>(
+      `UPDATE auth_sessions SET stepup_hash = $2, stepup_expires_at = $3
+       WHERE token_hash = $1 AND expires_at > NOW() RETURNING id`,
+      [tokenHash, stepUpHash, expiresAt.toISOString()]
+    );
+    return rows.length > 0;
+  },
+
+  async getStepUpExpiry(tokenHash, stepUpHash) {
+    // No columns means nothing was ever confirmed, so the admin page stays closed.
+    if (!(await ensureSchema())) return null;
+    const rows = await query<Row>(
+      `SELECT stepup_expires_at FROM auth_sessions
+       WHERE token_hash = $1 AND expires_at > NOW() AND stepup_hash = $2 AND stepup_expires_at > NOW()
+       LIMIT 1`,
+      [tokenHash, stepUpHash]
+    );
+    return rows[0] ? iso(rows[0].stepup_expires_at) : null;
+  },
+
+  async addAuditLog(entry) {
+    if (!(await ensureSchema())) return;
+    await query(`INSERT INTO audit_logs (id, actor_user_id, event_type, ip_hint, detail) VALUES ($1, $2, $3, $4, $5)`, [
+      randomUUID(),
+      entry.actorUserId,
+      entry.eventType,
+      entry.ipHint,
+      entry.detail,
+    ]);
+  },
+
+  async listAuditLogs(limit) {
+    if (!(await ensureSchema())) return [];
+    await query(`DELETE FROM audit_logs WHERE created_at < NOW() - make_interval(days => $1::int)`, [AUDIT_KEEP_DAYS]);
+    const rows = await query<Row>(
+      `SELECT a.*, u.email AS actor_email
+       FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id
+       ORDER BY a.created_at DESC LIMIT $1`,
+      [clampLimit(limit)]
+    );
+    return rows.map(mapAudit);
+  },
+
   async createWorkoutSession(userId, input) {
+    return (await this.createWorkoutSessions(userId, input, 1))[0];
+  },
+
+  async createWorkoutSessions(userId, input, count) {
+    const upgraded = await ensureSchema();
     const rows = await query<Row>(
       `INSERT INTO workout_sessions
-         (id, user_id, exercise, reps, avg_knee_angle, avg_back_angle, form_score, swapped_exercise, language_code, mode)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         (id, user_id, exercise, reps, avg_knee_angle, avg_back_angle, form_score, swapped_exercise, language_code, mode${upgraded ? ", source" : ""})
+       SELECT new_id::uuid, $2::uuid, $3::text, $4::int, $5::int, $6::int, $7::int, $8::text, $9::text, $10::text${upgraded ? ", $11::text" : ""}
+       FROM jsonb_array_elements_text($1::jsonb) AS new_id
        RETURNING *`,
       [
-        randomUUID(),
+        JSON.stringify(Array.from({ length: count }, () => randomUUID())),
         userId,
         input.exercise,
         toInt(input.reps) ?? 0,
@@ -361,9 +537,10 @@ const neonRepository: Repository = {
         input.swappedExercise,
         input.languageCode,
         input.mode,
+        ...(upgraded ? [input.source] : []),
       ]
     );
-    return mapWorkout(rows[0]);
+    return rows.map(mapWorkout);
   },
 
   async listWorkoutSessions(userId, limit) {
@@ -448,7 +625,7 @@ const neonRepository: Repository = {
       userId,
       input.docType,
       input.title,
-      input.extractedText,
+      encryptField(input.extractedText),
       JSON.stringify(input.redFlags),
       JSON.stringify(input.guidance),
       input.languageCode,
@@ -536,9 +713,13 @@ const neonRepository: Repository = {
 // In-memory backend (no DATABASE_URL)
 // ---------------------------------------------------------------------------
 
-interface MemoryAuthSession {
+interface MemoryAuthSession extends DeviceInfo {
+  id: string;
   userId: string;
   expiresAt: number;
+  createdAt: string;
+  lastSeenAt: string;
+  stepUp: { hash: string; expiresAt: number } | null;
 }
 
 interface MemoryStore {
@@ -548,6 +729,7 @@ interface MemoryStore {
   prismEvents: PrismEvent[];
   scans: DocumentScan[];
   logs: VoiceLog[];
+  audit: Omit<AuditLog, "actor">[];
 }
 
 const globalRef = globalThis as typeof globalThis & { __mudraMemoryStore?: MemoryStore };
@@ -561,6 +743,7 @@ function mem(): MemoryStore {
       prismEvents: [],
       scans: [],
       logs: [],
+      audit: [],
     };
   }
   return globalRef.__mudraMemoryStore;
@@ -611,6 +794,8 @@ const memoryRepository: Repository = {
       weightKg: null,
       injuryFlags: [],
       activePhysioNote: "",
+      dailyTargetSets: null,
+      dailyTargetReps: null,
       onboardingComplete: false,
       createdAt: now,
       updatedAt: now,
@@ -673,13 +858,14 @@ const memoryRepository: Repository = {
     return cloneUser(updated);
   },
 
-  async createAuthSession(userId, tokenHash, expiresAt) {
+  async createAuthSession(userId, tokenHash, expiresAt, device) {
     const sessions = mem().authSessions;
     const now = Date.now();
     for (const [hash, session] of sessions) {
       if (session.expiresAt <= now) sessions.delete(hash);
     }
-    sessions.set(tokenHash, { userId, expiresAt: expiresAt.getTime() });
+    const at = new Date(now).toISOString();
+    sessions.set(tokenHash, { ...device, id: randomUUID(), userId, expiresAt: expiresAt.getTime(), createdAt: at, lastSeenAt: at, stepUp: null });
   },
 
   async getUserByTokenHash(tokenHash) {
@@ -689,6 +875,7 @@ const memoryRepository: Repository = {
       mem().authSessions.delete(tokenHash);
       return null;
     }
+    session.lastSeenAt = new Date().toISOString();
     const user = mem().users.get(session.userId);
     return user ? cloneUser(user) : null;
   },
@@ -704,6 +891,69 @@ const memoryRepository: Repository = {
     }
   },
 
+  async listAuthSessions(userId, currentTokenHash) {
+    const now = Date.now();
+    return [...mem().authSessions]
+      .filter(([, s]) => s.userId === userId && s.expiresAt > now)
+      .map(([hash, s]) => ({
+        id: s.id,
+        device: s.device,
+        ipHint: s.ipHint,
+        createdAt: s.createdAt,
+        lastSeenAt: s.lastSeenAt,
+        isCurrent: hash === currentTokenHash,
+      }))
+      .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .slice(0, 50);
+  },
+
+  async deleteAuthSessionById(userId, id, currentTokenHash) {
+    for (const [hash, s] of mem().authSessions) {
+      if (s.id === id && s.userId === userId && hash !== currentTokenHash) return mem().authSessions.delete(hash);
+    }
+    return false;
+  },
+
+  async deleteOtherAuthSessions(userId, currentTokenHash) {
+    let ended = 0;
+    for (const [hash, s] of mem().authSessions) {
+      if (s.userId === userId && hash !== currentTokenHash && mem().authSessions.delete(hash)) ended++;
+    }
+    return ended;
+  },
+
+  async setStepUp(tokenHash, stepUpHash, expiresAt) {
+    const session = mem().authSessions.get(tokenHash);
+    if (!session || session.expiresAt <= Date.now()) return false;
+    session.stepUp = { hash: stepUpHash, expiresAt: expiresAt.getTime() };
+    return true;
+  },
+
+  async getStepUpExpiry(tokenHash, stepUpHash) {
+    const session = mem().authSessions.get(tokenHash);
+    if (!session?.stepUp || session.expiresAt <= Date.now()) return null;
+    const { hash, expiresAt } = session.stepUp;
+    return hash === stepUpHash && expiresAt > Date.now() ? new Date(expiresAt).toISOString() : null;
+  },
+
+  async addAuditLog(entry) {
+    pushCapped(mem().audit, { ...entry, id: randomUUID(), createdAt: new Date().toISOString() });
+  },
+
+  async listAuditLogs(limit) {
+    const cutoff = Date.now() - AUDIT_KEEP_DAYS * 86_400_000;
+    return mem()
+      .audit.filter((a) => Date.parse(a.createdAt) >= cutoff)
+      .slice(0, clampLimit(limit))
+      .map((a) => ({ ...a, actor: maskEmail(a.actorUserId ? mem().users.get(a.actorUserId)?.email : null) }));
+  },
+
+  async createWorkoutSessions(userId, input, count) {
+    const saved: WorkoutSession[] = [];
+    for (let i = 0; i < count; i++) saved.push(await this.createWorkoutSession(userId, input));
+    return saved;
+  },
+
   async createWorkoutSession(userId, input) {
     const session: WorkoutSession = {
       id: randomUUID(),
@@ -714,6 +964,7 @@ const memoryRepository: Repository = {
       avgBackAngle: toInt(input.avgBackAngle),
       formScore: toInt(input.formScore),
       swappedExercise: input.swappedExercise,
+      source: input.source,
       languageCode: input.languageCode,
       mode: input.mode,
       createdAt: new Date().toISOString(),

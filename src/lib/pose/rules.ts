@@ -28,6 +28,7 @@ export type CueKey =
   | "squat_back_rounding"
   | "pushup_hips_sagging"
   | "pushup_hips_piking"
+  | "pushup_shoulder_depth"
   | "surya_plank_sagging"
   | "surya_fold_bend_knees"
   | "surya_knee_too_deep"
@@ -52,6 +53,11 @@ export interface FormEvaluation {
   measurable: boolean;
   /** True when a threshold was tightened because of the user's injury flags. */
   personalized: boolean;
+  /**
+   * A standing reminder for a flagged joint that the camera cannot judge (wrists). Shown on screen only:
+   * it never makes the form "wrong" and is never spoken as a correction.
+   */
+  advisory: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -62,11 +68,14 @@ export interface InjuryProfile {
   rightKnee: boolean;
   leftKnee: boolean;
   lowerBack: boolean;
+  shoulders: boolean;
+  wrists: boolean;
+  neck: boolean;
 }
 
 /** Reads the profile's free-text flags ("Right Knee", "left_knee", "Lower Back", ...). */
 export function parseInjuryFlags(flags: readonly string[] | null | undefined): InjuryProfile {
-  const out: InjuryProfile = { rightKnee: false, leftKnee: false, lowerBack: false };
+  const out: InjuryProfile = { rightKnee: false, leftKnee: false, lowerBack: false, shoulders: false, wrists: false, neck: false };
   if (!flags) return out;
   for (const raw of flags) {
     if (typeof raw !== "string") continue;
@@ -79,6 +88,9 @@ export function parseInjuryFlags(flags: readonly string[] | null | undefined): I
       if (left || !right) out.leftKnee = true;
     }
     if (!flag.includes("upper back") && /(lower back|lumbar|spine|\bback\b)/.test(flag)) out.lowerBack = true;
+    if (flag.includes("shoulder")) out.shoulders = true;
+    if (flag.includes("wrist")) out.wrists = true;
+    if (/\bneck\b/.test(flag)) out.neck = true;
   }
   return out;
 }
@@ -104,15 +116,23 @@ export const SQUAT_BACK_PROTECTED: DepthLimit = { drift: 68, alert: 58 };
 export const PLANK_LINE_DEFAULT: DepthLimit = { drift: 160, alert: 150 };
 export const PLANK_LINE_PROTECTED: DepthLimit = { drift: 168, alert: 158 };
 
+/**
+ * Flagged shoulders: the pushup elbow must stay ABOVE these. The drift line sits below PUSHUP_DOWN_ELBOW
+ * (100 degrees, repCounter.ts), so a protected, shallower pushup still counts as a rep.
+ */
+export const PUSHUP_ELBOW_PROTECTED: DepthLimit = { drift: 88, alert: 75 };
+
 /** Surya Namaskar knee bend (lunge / chair phases) must stay ABOVE these. */
 export const SURYA_KNEE_DEFAULT: DepthLimit = { drift: 60, alert: 50 };
 export const SURYA_KNEE_PROTECTED: DepthLimit = { drift: 90, alert: 75 };
 
 /** Desk posture: lean angles must stay BELOW these. */
 export const DESK_NECK: DepthLimit = { drift: 25, alert: 40 };
+export const DESK_NECK_PROTECTED: DepthLimit = { drift: 18, alert: 30 };
 export const DESK_TORSO_DEFAULT: DepthLimit = { drift: 20, alert: 35 };
 export const DESK_TORSO_PROTECTED: DepthLimit = { drift: 12, alert: 25 };
 export const DESK_SYMMETRY_MIN = 85;
+export const DESK_SYMMETRY_MIN_PROTECTED = 92;
 
 export function squatKneeLimit(protectedKnee: boolean): DepthLimit {
   return protectedKnee ? SQUAT_KNEE_PROTECTED : SQUAT_KNEE_DEFAULT;
@@ -170,13 +190,14 @@ function notVisible(frame: Frame): FormEvaluation {
     formHint: "Step back so your whole body is in the frame.",
     measurable: false,
     personalized: false,
+    advisory: null,
   };
 }
 
 function conclude(frame: Frame, findings: Finding[], goodHint: string, tightened: boolean): FormEvaluation {
   const top = worst(findings);
   if (!top) {
-    return { ...frame, status: "good", cueKey: "good_form", formHint: goodHint, measurable: true, personalized: tightened };
+    return { ...frame, status: "good", cueKey: "good_form", formHint: goodHint, measurable: true, personalized: tightened, advisory: null };
   }
   return {
     ...frame,
@@ -185,6 +206,7 @@ function conclude(frame: Frame, findings: Finding[], goodHint: string, tightened
     formHint: top.hint,
     measurable: true,
     personalized: tightened || top.personalized,
+    advisory: null,
   };
 }
 
@@ -297,15 +319,35 @@ function evaluatePushup(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
       formHint: "Get into a plank, side-on to the camera, to start.",
       measurable: true,
       personalized: false,
+      advisory: null,
     };
   }
 
-  const finding = plankFinding(m, injury, "pushup_hips_sagging", false);
+  const findings: Finding[] = [];
+  const line = plankFinding(m, injury, "pushup_hips_sagging", false);
+  if (line) findings.push(line);
+
+  if (injury.shoulders && m.elbowAngle !== null) {
+    const status = below(m.elbowAngle, PUSHUP_ELBOW_PROTECTED);
+    if (status !== "good") {
+      findings.push({
+        status,
+        cueKey: "pushup_shoulder_depth",
+        hint: `Shoulders flagged: do not go so low. Keep your elbows above ${deg(PUSHUP_ELBOW_PROTECTED.drift)}. You are at ${deg(m.elbowAngle)}.`,
+        personalized: true,
+      });
+    }
+  }
+
   return conclude(
     frame,
-    finding ? [finding] : [],
-    injury.lowerBack ? "Straight line held, safe for your lower back." : "Straight line from shoulders to heels.",
+    findings,
     injury.lowerBack
+      ? "Straight line held, safe for your lower back."
+      : injury.shoulders
+      ? "Straight line, at a safe depth for your shoulders."
+      : "Straight line from shoulders to heels.",
+    injury.lowerBack || injury.shoulders
   );
 }
 
@@ -384,13 +426,16 @@ function evaluateDesk(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
   const findings: Finding[] = [];
 
   if (m.neckLean !== null) {
-    const status = above(m.neckLean, DESK_NECK);
+    const limit = injury.neck ? DESK_NECK_PROTECTED : DESK_NECK;
+    const status = above(m.neckLean, limit);
     if (status !== "good") {
       findings.push({
         status,
         cueKey: "desk_neck_forward",
-        hint: `Head is ${deg(m.neckLean)} forward. Bring your ears back over your shoulders.`,
-        personalized: false,
+        hint: injury.neck
+          ? `Neck flagged: head is ${deg(m.neckLean)} forward. Keep it within ${deg(limit.drift)}.`
+          : `Head is ${deg(m.neckLean)} forward. Bring your ears back over your shoulders.`,
+        personalized: injury.neck,
       });
     }
   }
@@ -410,12 +455,15 @@ function evaluateDesk(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
     }
   }
 
-  if (m.shoulderSymmetry !== null && m.shoulderSymmetry < DESK_SYMMETRY_MIN) {
+  const levelMin = injury.shoulders ? DESK_SYMMETRY_MIN_PROTECTED : DESK_SYMMETRY_MIN;
+  if (m.shoulderSymmetry !== null && m.shoulderSymmetry < levelMin) {
     findings.push({
       status: "drift",
       cueKey: "desk_shoulders_uneven",
-      hint: `Shoulders are uneven (${m.shoulderSymmetry}% level). Relax and level them.`,
-      personalized: false,
+      hint: injury.shoulders
+        ? `Shoulders flagged: they are ${m.shoulderSymmetry}% level. Relax and level them to ${levelMin}% or more.`
+        : `Shoulders are uneven (${m.shoulderSymmetry}% level). Relax and level them.`,
+      personalized: injury.shoulders,
     });
   }
 
@@ -423,13 +471,16 @@ function evaluateDesk(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
     frame,
     findings,
     injury.lowerBack ? "Tall, neutral posture: good for your lower back." : "Tall, neutral posture.",
-    injury.lowerBack
+    injury.lowerBack || injury.neck || injury.shoulders
   );
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
+
+/** The camera cannot see how a wrist is loaded, so this is a reminder and not a judgement. */
+export const WRIST_ADVISORY = "Wrists flagged: make fists or hold dumbbells so your wrists stay straight, or raise your hands on a bench.";
 
 export function evaluatePose(
   exercise: ExerciseName,
@@ -441,7 +492,7 @@ export function evaluatePose(
     case "Squat":
       return evaluateSquat(metrics, injury);
     case "Pushup":
-      return evaluatePushup(metrics, injury);
+      return { ...evaluatePushup(metrics, injury), advisory: injury.wrists ? WRIST_ADVISORY : null };
     case "Surya Namaskar":
       return evaluateSurya(metrics, injury);
     case "Desk Posture":
@@ -451,7 +502,7 @@ export function evaluatePose(
 
 /** Short English wording for each cue (used as on-screen text and as input to translation / TTS). */
 export const CUE_TEXT_EN: Record<CueKey, string> = {
-  good_form: "Great form, keep going!",
+  good_form: "Great form, keep going.",
   body_not_visible: "Step back so I can see your whole body.",
   get_in_position: "Get into position to start.",
   squat_too_deep: "Not so deep, ease up a little.",
@@ -459,6 +510,7 @@ export const CUE_TEXT_EN: Record<CueKey, string> = {
   squat_back_rounding: "Chest up, keep your back straighter.",
   pushup_hips_sagging: "Lift your hips, keep a straight line.",
   pushup_hips_piking: "Lower your hips into a straight line.",
+  pushup_shoulder_depth: "Not so low, protect your shoulders.",
   surya_plank_sagging: "Hold your core, do not let your hips drop.",
   surya_fold_bend_knees: "Bend your knees a little in the fold.",
   surya_knee_too_deep: "Do not bend the knee so deep.",

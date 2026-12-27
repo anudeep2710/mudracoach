@@ -10,6 +10,9 @@
 //
 // Privacy: only the LOINC code is sent to MedlinePlus. No value, no name, no report text.
 
+import { safeExternalFetch } from "./egress";
+import { createSingleFlight } from "./singleFlight";
+
 export interface TestReference {
   loinc: string;
   title: string;
@@ -176,6 +179,7 @@ const FAILED_TTL_MS = 5 * 60 * 1000; // a slow or failing service is not retried
 const MAX_CACHED = 200;
 
 const cache = new Map<string, { value: TestReference | null; expires: number }>();
+const flight = createSingleFlight<TestReference | null>();
 
 function remember(loinc: string, value: TestReference | null, ttl: number): void {
   if (cache.size >= MAX_CACHED) {
@@ -195,9 +199,13 @@ export async function lookupTest(testName: string, serviceUrl: string = SERVICE)
   const { loinc, page } = test;
   const hit = cache.get(loinc);
   if (hit && hit.expires > Date.now()) return hit.value;
+  return flight.run(`${serviceUrl}|${loinc}`, () => fetchTest(loinc, page, serviceUrl));
+}
+
+async function fetchTest(loinc: string, page: string, serviceUrl: string): Promise<TestReference | null> {
   try {
     const url = `${serviceUrl}?mainSearchCriteria.v.c=${loinc}&mainSearchCriteria.v.cs=2.16.840.1.113883.6.1&knowledgeResponseType=application/json`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { Accept: "application/json" } });
+    const res = await safeExternalFetch(url, { headers: { Accept: "application/json" } }, TIMEOUT_MS);
     if (!res.ok) {
       remember(loinc, null, FAILED_TTL_MS);
       return null;

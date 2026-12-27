@@ -21,6 +21,9 @@
 // the server's address, so answers are cached and the calls are counted here. The count is kept per
 // running copy of the server, so with several copies it is a brake, not a hard ceiling.
 
+import { safeExternalFetch } from "./egress";
+import { createSingleFlight } from "./singleFlight";
+
 export type Band = "low" | "medium" | "high";
 export type NutrientKey = "sugars" | "saturatedFat" | "salt" | "fibre" | "protein";
 
@@ -260,6 +263,8 @@ const MAX_CACHED = 300;
 const PER_MINUTE = { search: 8, product: 12 };
 
 const cache = new Map<string, { value: FoodAnswer; expires: number }>();
+// Joined before the call is counted, so people asking for the same food together use one call of the minute.
+const flight = createSingleFlight<FoodAnswer>();
 const calls: Record<"search" | "product", number[]> = { search: [], product: [] };
 
 function mayCall(kind: "search" | "product"): boolean {
@@ -281,12 +286,14 @@ function remember(key: string, value: FoodAnswer): FoodAnswer {
 }
 
 async function getJson(url: string, timeoutMs: number): Promise<{ status: number; body: unknown }> {
-  const res = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
-    // Open Food Facts asks every app to name itself. No contact address is sent unless one is set.
-    headers: { Accept: "application/json", "User-Agent": `MudraCoach/0.1${process.env.OFF_CONTACT ? ` (${process.env.OFF_CONTACT})` : ""}` },
-  });
+  const res = await safeExternalFetch(
+    url,
+    {
+      // Open Food Facts asks every app to name itself. No contact address is sent unless one is set.
+      headers: { Accept: "application/json", "User-Agent": `MudraCoach/0.1${process.env.OFF_CONTACT ? ` (${process.env.OFF_CONTACT})` : ""}` },
+    },
+    timeoutMs
+  );
   if (res.status === 404) return { status: 404, body: null };
   if (!res.ok) throw new Error(`status ${res.status}`);
   return { status: res.status, body: await res.json() };
@@ -305,6 +312,10 @@ export async function searchFood(query: string, urls: FoodUrls = { search: SEARC
   const key = `q:${query.toLowerCase()}`;
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit.value;
+  return flight.run(`${urls.search}|${key}`, () => fetchSearch(key, query, urls));
+}
+
+async function fetchSearch(key: string, query: string, urls: FoodUrls): Promise<FoodAnswer> {
   if (!mayCall("search")) return { status: "busy", products: [] };
   try {
     const { body } = await getJson(`${urls.search}?q=${encodeURIComponent(query)}&page_size=20&fields=${FIELDS}`, SEARCH_TIMEOUT_MS);
@@ -320,6 +331,10 @@ export async function foodByBarcode(code: string, urls: FoodUrls = { search: SEA
   const key = `c:${code}`;
   const hit = cache.get(key);
   if (hit && hit.expires > Date.now()) return hit.value;
+  return flight.run(`${urls.product}|${key}`, () => fetchBarcode(key, code, urls));
+}
+
+async function fetchBarcode(key: string, code: string, urls: FoodUrls): Promise<FoodAnswer> {
   if (!mayCall("product")) return { status: "busy", products: [] };
   try {
     const { status, body } = await getJson(`${urls.product}/${code}?fields=${FIELDS}`, PRODUCT_TIMEOUT_MS);

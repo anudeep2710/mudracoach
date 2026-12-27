@@ -12,6 +12,9 @@
 // Limits: the steps are in English only, written by wger's volunteers, under the licence wger gives for
 // each entry (shown on screen with the author). Privacy: only the wger id of the exercise is sent.
 
+import { safeExternalFetch } from "./egress";
+import { createSingleFlight } from "./singleFlight";
+
 export interface ExerciseMuscle {
   /** Everyday name where wger has one ("Quads"), otherwise the anatomical name. */
   name: string;
@@ -247,6 +250,7 @@ const FAILED_TTL_MS = 5 * 60 * 1000;
 
 // At most one entry per pinned exercise, so the cache cannot grow past the list.
 const cache = new Map<string, { value: ExerciseGuide | null; expires: number }>();
+const flight = createSingleFlight<ExerciseGuide | null>();
 
 /**
  * The guide for an exercise name, or null (not on the list, no answer, or the entry has changed).
@@ -257,14 +261,18 @@ export async function exerciseGuide(value: unknown, serviceUrl: string = SERVICE
   if (!name) return null;
   const hit = cache.get(name);
   if (hit && hit.expires > Date.now()) return hit.value;
+  return flight.run(`${serviceUrl}|${name}`, () => fetchGuide(name, serviceUrl));
+}
+
+async function fetchGuide(name: string, serviceUrl: string): Promise<ExerciseGuide | null> {
   const id = EXERCISES.find(([n]) => n === name)![1];
   let guide: ExerciseGuide | null = null;
   try {
-    const res = await fetch(`${serviceUrl}/${id}/`, {
-      redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { Accept: "application/json", "User-Agent": "MudraCoach/0.1" },
-    });
+    const res = await safeExternalFetch(
+      `${serviceUrl}/${id}/`,
+      { headers: { Accept: "application/json", "User-Agent": "MudraCoach/0.1" } },
+      TIMEOUT_MS
+    );
     if (res.ok) guide = parseExercise(await res.json(), name);
   } catch {
     guide = null;

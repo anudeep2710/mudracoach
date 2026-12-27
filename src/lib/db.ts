@@ -8,6 +8,7 @@ export const REQUIRED_TABLES = [
   "document_scans",
   "voice_logs",
   "ai_usage_daily",
+  "audit_logs",
 ] as const;
 
 // Lazy client: nothing here runs at import/build time, so a missing DATABASE_URL never breaks `next build`.
@@ -78,6 +79,85 @@ export async function transaction(
 
 const DNS_RETRY_DELAYS_MS = [250, 500, 1000, 1500];
 
+// ---------------------------------------------------------------------------
+// Upgrades for a database made from an earlier db/schema.sql. They only add columns and a table.
+// ---------------------------------------------------------------------------
+
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ["auth_sessions", "user_agent", "TEXT"],
+  ["auth_sessions", "ip_hint", "TEXT"],
+  ["auth_sessions", "last_seen_at", "TIMESTAMPTZ DEFAULT NOW()"],
+  ["auth_sessions", "stepup_hash", "TEXT"],
+  ["auth_sessions", "stepup_expires_at", "TIMESTAMPTZ"],
+  ["users", "daily_target_sets", "INT"],
+  ["users", "daily_target_reps", "INT"],
+  ["workout_sessions", "source", "TEXT NOT NULL DEFAULT 'camera'"],
+];
+
+const AUDIT_TABLE = `CREATE TABLE IF NOT EXISTS audit_logs (
+  id            UUID PRIMARY KEY,
+  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  event_type    TEXT NOT NULL,
+  ip_hint       TEXT,
+  detail        TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`;
+
+const SCHEMA_RETRY_MS = 30_000;
+let schemaReady = false;
+let schemaCheck: Promise<boolean> | null = null;
+let schemaFailedAt = 0;
+
+/** What is still missing. Reading the catalogue takes no lock, unlike ALTER TABLE, which does even when it has nothing to add. */
+async function missingSchema(): Promise<{ columns: typeof ADDED_COLUMNS; audit: boolean }> {
+  const rows = await query<{ table_name: string; column_name: string }>(
+    `SELECT table_name, column_name FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name IN ('auth_sessions', 'users', 'workout_sessions', 'audit_logs')`
+  );
+  const have = new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+  return { columns: ADDED_COLUMNS.filter(([table, column]) => !have.has(`${table}.${column}`)), audit: !have.has("audit_logs.id") };
+}
+
+async function upgradeSchema(): Promise<void> {
+  const missing = await missingSchema();
+  if (missing.columns.length === 0 && !missing.audit) return;
+  await transaction([
+    // Another server upgrading at the same moment waits its turn; a busy table makes this give up, not hang.
+    { text: `SET LOCAL lock_timeout = '3000ms'` },
+    { text: `SELECT pg_advisory_xact_lock(hashtext('mudra_schema'))` },
+    ...missing.columns.map(([table, column, definition]) => ({
+      text: `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${definition}`, // constants only, not user input
+    })),
+    { text: AUDIT_TABLE },
+    { text: `CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs (created_at DESC)` },
+  ]);
+}
+
+/**
+ * True once the newer columns and the audit table exist. Runs once per server instance and never throws.
+ * On false, callers must use only the original columns, so a failed upgrade can never lock anyone out.
+ */
+export async function ensureSchema(): Promise<boolean> {
+  if (schemaReady) return true;
+  if (!isNeonConfigured() || Date.now() - schemaFailedAt < SCHEMA_RETRY_MS) return false;
+  if (!schemaCheck) {
+    schemaCheck = upgradeSchema()
+      .then(() => {
+        schemaReady = true;
+        return true;
+      })
+      .catch((err) => {
+        schemaFailedAt = Date.now();
+        console.error("[db] schema upgrade failed, using the original columns:", err instanceof Error ? err.message : err);
+        return false;
+      })
+      .finally(() => {
+        schemaCheck = null;
+      });
+  }
+  return schemaCheck;
+}
+
 export interface DbHealth {
   storage: "neon" | "memory";
   connected: boolean;
@@ -91,6 +171,7 @@ export async function checkDbHealth(): Promise<DbHealth> {
     return { storage: "memory", connected: false, tablesReady: false, missingTables: [...REQUIRED_TABLES] };
   }
   try {
+    await ensureSchema();
     const inList = REQUIRED_TABLES.map((t) => `'${t}'`).join(", "); // constants only, not user input
     const rows = await query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables

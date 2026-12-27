@@ -33,8 +33,11 @@ into chat tools, screenshots, or git.
 You should see success with no errors. The script is safe to run again at any time:
 it only creates what is missing and never deletes data.
 
-It creates 6 tables: `users`, `auth_sessions`, `workout_sessions`, `prism_events`,
-`document_scans`, `voice_logs`.
+It creates 8 tables: `users`, `auth_sessions`, `workout_sessions`, `prism_events`,
+`document_scans`, `voice_logs`, `ai_usage_daily`, `audit_logs`.
+
+A database made with an older copy of the script needs nothing from you: the app adds the newer
+columns and the `audit_logs` table itself on first use. It only adds; it never removes or rewrites data.
 
 ## Step 4: Configure your local machine
 
@@ -45,6 +48,10 @@ It creates 6 tables: `users`, `auth_sessions`, `workout_sessions`, `prism_events
    SARVAM_API_KEY=<your key from https://indus.sarvam.ai>
    DATABASE_URL=<the connection string from Step 2>
    ```
+
+   Optional: `APP_ENCRYPTION_KEY`, a random string of at least 32 characters, encrypts saved scan text and
+   physio notes. See `.env.example` for how to make one. **Use the same key everywhere that shares one
+   database, keep a safe copy, and never change it.** Text encrypted with a lost key cannot be recovered.
 
 3. Restart the dev server (`npm run dev`). Environment changes are only read at startup.
 
@@ -100,4 +107,6 @@ Then test a real round trip:
 - **The rate limiter and the in-memory store are per server instance.** On Vercel, several instances can run at once and each keeps its own counters, so the real ceiling can be higher than 45, and in-memory data (when `DATABASE_URL` is unset) is not shared between instances. For a hard limit, set a spend cap in the Sarvam dashboard as well.
 - **Passwords** are stored only as salted scrypt hashes. **Session tokens** are stored only as SHA-256 hashes. Neither can be read back from the database.
 - **Deleting a user** (`DELETE FROM users WHERE id = '...'`) also removes that user's sessions, workouts, scans, logs and prism events.
+- **Encryption.** With `APP_ENCRYPTION_KEY` set, scan text and physio notes are encrypted when saved. Older text stays readable and is encrypted the next time it is saved. Checked results, red flags, guidance and training notes are not encrypted.
+- **Audit log.** `audit_logs` keeps sign-ups, failed sign-ins, signed-out devices, deleted scans and admin checks for 90 days, with masked emails and shortened addresses.
 - **Expired logins** are cleaned up the next time that user signs in. To clear all of them by hand: `DELETE FROM auth_sessions WHERE expires_at < NOW();`
