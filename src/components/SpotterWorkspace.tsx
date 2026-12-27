@@ -383,6 +383,56 @@ export default function SpotterWorkspace({
     </div>
   );
 
+  const outdoorCheck = user.workoutSetting === "outdoor_park" && (
+    <section className="card flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      {outdoor ? (
+        <div className="min-w-0 space-y-0.5 text-[13px]">
+          <div className="flex flex-wrap items-center gap-2 font-medium text-ink">
+            <span
+              className="dot"
+              data-tone={outdoor.level === "good" ? "ok" : outdoor.level === "avoid" ? "bad" : "warn"}
+            />
+            <span>
+              {outdoor.level === "good" ? "Good" : outdoor.level === "avoid" ? "Stay in" : "Take care"}
+            </span>
+            <span className="font-normal text-ink-2">
+              · Air {outdoor.aqi} ({outdoor.airLabel}) · Feels like {outdoor.feelsLikeC}°C ·{" "}
+              <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                Weather data by Open-Meteo.com
+              </a>
+            </span>
+          </div>
+          <p className="text-ink-2">{outdoor.hint}</p>
+        </div>
+      ) : (
+        <div className="min-w-0 text-[13px]">
+          <div className="flex items-center gap-2 font-medium text-ink">
+            <Wind className="size-4 text-ink-3" />
+            <span>Training outside? Check air and heat near you</span>
+          </div>
+          <p className="mt-0.5 text-ink-3">
+            {outdoorError || "Uses your rough location, rounded to about 11 km. Not saved."}
+          </p>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={checkOutdoorConditions}
+        disabled={outdoorBusy}
+        className="btn btn-secondary btn-sm shrink-0 self-start sm:self-center"
+      >
+        {outdoorBusy ? "Checking…" : outdoor ? "Refresh" : "Check now"}
+      </button>
+    </section>
+  );
+
+  const cameraProblem = engine.cameraError && (
+    <div role="alert" className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
+      <span className="dot mt-1.5" data-tone="warn" />
+      <span>{engine.cameraError}</span>
+    </div>
+  );
+
   const framingTip = tipOpen && coach.stats?.totalSessions === 0 && (
     <section aria-label="Set up your camera" className="card flex items-start justify-between gap-3 px-4 py-3">
       <ol className="list-decimal space-y-1 pl-4 text-[13px] text-ink-2">
@@ -430,14 +480,8 @@ export default function SpotterWorkspace({
 
   return (
     <div className="flex flex-col gap-6 max-lg:gap-4" data-live-workout={immersive || undefined}>
-      {/* Without a sidebar the camera comes first, and the day's summary follows it. */}
-      <div className="max-lg:order-2">
-        <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />
-      </div>
-
-      <div className="max-lg:order-1">
-        <DailyTargetBar user={user} sessions={coach.sessions} />
-      </div>
+      {!smallScreen && <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />}
+      {!smallScreen && <DailyTargetBar user={user} sessions={coach.sessions} />}
 
       {/* Title names the context: the exercise being spotted */}
       <div className="flex flex-col justify-between gap-4 max-lg:gap-3 md:flex-row md:items-end">
@@ -458,48 +502,7 @@ export default function SpotterWorkspace({
         </div>
       </div>
 
-      {user.workoutSetting === "outdoor_park" && (
-        <section className="card flex flex-col gap-3 px-4 py-3 max-lg:order-1 sm:flex-row sm:items-center sm:justify-between">
-          {outdoor ? (
-            <div className="min-w-0 space-y-0.5 text-[13px]">
-              <div className="flex flex-wrap items-center gap-2 font-medium text-ink">
-                <span
-                  className="dot"
-                  data-tone={outdoor.level === "good" ? "ok" : outdoor.level === "avoid" ? "bad" : "warn"}
-                />
-                <span>
-                  {outdoor.level === "good" ? "Good" : outdoor.level === "avoid" ? "Stay in" : "Take care"}
-                </span>
-                <span className="font-normal text-ink-2">
-                  · Air {outdoor.aqi} ({outdoor.airLabel}) · Feels like {outdoor.feelsLikeC}°C ·{" "}
-                  <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                    Weather data by Open-Meteo.com
-                  </a>
-                </span>
-              </div>
-              <p className="text-ink-2">{outdoor.hint}</p>
-            </div>
-          ) : (
-            <div className="min-w-0 text-[13px]">
-              <div className="flex items-center gap-2 font-medium text-ink">
-                <Wind className="size-4 text-ink-3" />
-                <span>Training outside? Check air and heat near you</span>
-              </div>
-              <p className="mt-0.5 text-ink-3">
-                {outdoorError || "Uses your rough location, rounded to about 11 km. Not saved."}
-              </p>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={checkOutdoorConditions}
-            disabled={outdoorBusy}
-            className="btn btn-secondary btn-sm shrink-0 self-start sm:self-center"
-          >
-            {outdoorBusy ? "Checking…" : outdoor ? "Refresh" : "Check now"}
-          </button>
-        </section>
-      )}
+      {!smallScreen && outdoorCheck}
 
       {!smallScreen && framingTip}
 
@@ -670,7 +673,15 @@ export default function SpotterWorkspace({
               Start camera
             </button>
           )}
-          {smallScreen && framingTip}
+          {/* Without a sidebar the camera comes first. A problem with it is explained right under the button. */}
+          {smallScreen && !immersive && (
+            <>
+              {cameraProblem}
+              {framingTip}
+              <DailyTargetBar user={user} sessions={coach.sessions} />
+              {outdoorCheck}
+            </>
+          )}
 
           {/* Mobile spoken cue sits cleanly below the stage so 44 px buttons never cover the skeleton */}
           <div className="card flex items-center justify-between gap-3 px-4 py-3 sm:hidden">
@@ -696,12 +707,7 @@ export default function SpotterWorkspace({
             </button>
           </div>
 
-          {engine.cameraError && (
-            <div role="alert" className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
-              <span className="dot mt-1.5" data-tone="warn" />
-              <span>{engine.cameraError}</span>
-            </div>
-          )}
+          {!smallScreen && cameraProblem}
 
           {telemetry.advisory && (
             <p className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
@@ -974,6 +980,7 @@ export default function SpotterWorkspace({
           </section>
         </div>
       </div>
+      {smallScreen && <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />}
     </div>
   );
 }
