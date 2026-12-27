@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Mic, Play, RefreshCw, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { Mic, PersonStanding, Play, RefreshCw, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
 
 // The parts laid over and around the camera when a set is done on a phone. The phone stands two to three
 // metres away, so the count and the correction are large, and everything to tap is at the bottom edge.
+// Nothing is laid over the picture: the user has to see their whole body in it.
 
 export function LiveTopBar({
   title,
@@ -25,7 +26,7 @@ export function LiveTopBar({
   // The button that opened this screen is hidden now, so the keyboard and screen reader continue from here.
   useEffect(() => closeRef.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="flex items-center gap-2 px-3 py-2">
+    <div className="flex items-center gap-2 px-2 py-0.5">
       <button ref={closeRef} type="button" onClick={onClose} className="btn btn-stage btn-square" aria-label="Stop camera">
         <X />
       </button>
@@ -43,18 +44,32 @@ export function LiveTopBar({
 /** The one number that matters from across the room: reps or seconds held, or the rest that is left. */
 export function LiveFigure({ label, value, goal }: { label: string; value: React.ReactNode; goal?: string }) {
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 rounded-2xl border border-stage-line bg-stage-raised/90 px-4 pb-3 pt-2 text-stage-ink">
-      <div className="text-sm text-stage-ink-2">{label}</div>
-      <div className="figure flex items-baseline gap-2 leading-none">
-        <span className="text-[88px] leading-[0.9] landscape:text-[72px]">{value}</span>
-        {goal && <span className="text-2xl text-stage-ink-2">/ {goal}</span>}
+    <div className="shrink-0 text-stage-ink">
+      <div className="text-[13px] leading-4 text-stage-ink-2">{label}</div>
+      <div className="figure flex items-baseline gap-1.5 leading-none">
+        <span className="min-w-[1ch] text-[72px] leading-[0.85]">{value}</span>
+        {goal && <span className="text-xl text-stage-ink-2">/ {goal}</span>}
       </div>
     </div>
   );
 }
 
+/** A small action under the picture: a sign with its word below, tall enough for a thumb. */
+function LiveAction({ icon, word, ...button }: { icon: React.ReactNode; word: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type="button" {...button} className="btn btn-stage h-14 w-[60px] shrink-0 flex-col gap-1 px-0 text-xs data-[live=true]:bg-accent-ink">
+      {icon}
+      <span>{word}</span>
+    </button>
+  );
+}
+
 export interface LivePanelProps {
   starting: boolean;
+  /** The large count, or the rest timer. */
+  figure: React.ReactNode;
+  /** A short confirmation such as "Session saved.", shown for a few seconds. */
+  notice: string | null;
   tone: string;
   status: string;
   /** The coach's last spoken line, in the user's language. */
@@ -102,65 +117,69 @@ export function LivePanel(p: LivePanelProps) {
     );
   }
 
-  return (
-    <div className="flex flex-col gap-3 px-4 pb-4 pt-3">
-      {/* The height is held, so the buttons do not move under a thumb when the wording changes. */}
-      <div className="flex min-h-14 items-start gap-3">
-        <span className="dot mt-2 size-3" data-tone={p.starting || p.resting ? "stage-idle" : p.recording ? "stage-bad" : p.tone} />
-        <p className="text-xl leading-7 text-stage-ink">
-          {p.recording ? "Listening. Tap the square to send." : p.transcribing ? "Reading what you said" : p.starting ? "Starting camera" : p.resting ? "Rest. Your next rep starts a new set." : p.status}
-        </p>
-      </div>
+  const showCue = p.cue !== null && !p.recording && !p.transcribing && !p.starting && !p.resting && !p.notice;
+  const text = p.recording
+    ? "Listening. Tap the square to send."
+    : p.transcribing
+    ? "Reading what you said"
+    : p.starting
+    ? "Starting camera"
+    : p.notice ?? (p.resting ? "Rest. Your next rep starts a new set." : p.status);
 
-      {p.cue && !p.recording && (
-        <div className="flex items-center gap-3 rounded-lg border border-stage-line bg-stage-raised py-1 pl-3 pr-1">
-          <p lang={p.cueLang} className="native line-clamp-2 min-w-0 flex-1 text-base text-stage-ink">
-            {p.cue}
-          </p>
-          <button type="button" onClick={p.onReplay} className="btn btn-stage btn-square border-transparent" aria-label="Replay">
-            <Play />
-          </button>
-        </div>
-      )}
+  return (
+    <div className="flex flex-col gap-2 px-4 pb-3 pt-2">
+      {/* The height is held, so the picture and the buttons do not move when the wording changes. */}
+      <div className="flex h-[84px] items-center gap-4">
+        {p.figure}
+        {showCue ? (
+          <>
+            <p lang={p.cueLang} className="native line-clamp-3 min-w-0 flex-1 text-base text-stage-ink">
+              {p.cue}
+            </p>
+            <button type="button" onClick={p.onReplay} className="btn btn-stage btn-square shrink-0" aria-label="Replay">
+              <Play />
+            </button>
+          </>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <span className="dot mt-1.5 size-3 shrink-0" data-tone={p.recording ? "stage-bad" : p.notice ? "stage-ok" : p.starting || p.resting ? "stage-idle" : p.tone} />
+            <p className="line-clamp-3 text-lg leading-6 text-stage-ink">{text}</p>
+          </div>
+        )}
+      </div>
+      <p role="status" className="sr-only">
+        {p.notice}
+      </p>
       {p.messages}
 
       <div className="flex gap-2">
-        {p.resting ? (
-          <button type="button" onClick={p.onSkipRest} className="btn btn-live h-14 flex-1 text-base">
+        {p.recording ? (
+          <button type="button" onClick={p.onDiscardRecording} className="btn btn-stage h-14 min-w-0 flex-1 text-base">
+            Discard recording
+          </button>
+        ) : p.resting ? (
+          <button type="button" onClick={p.onSkipRest} className="btn btn-live h-14 min-w-0 flex-1 text-base">
             Skip rest
           </button>
         ) : (
-          <button type="button" onClick={p.onSave} disabled={p.saving || p.starting} className="btn btn-live h-14 flex-1 text-base">
+          <button type="button" onClick={p.onSave} disabled={p.saving || p.starting} className="btn btn-live h-14 min-w-0 flex-1 px-2 text-base">
             {p.saving ? "Saving set" : "Save set"}
           </button>
         )}
-        <button
-          type="button"
-          onClick={p.onMic}
-          disabled={p.transcribing}
-          data-live={p.recording}
-          className="btn btn-stage size-14 rounded-full p-0 data-[live=true]:bg-accent-ink"
-          aria-label={p.recording ? "Stop recording and send" : "Speak to your spotter"}
-        >
-          {p.recording ? <Square /> : <Mic />}
-        </button>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        {p.recording ? (
-          <button type="button" onClick={p.onDiscardRecording} className="btn btn-stage btn-lg col-span-2">
-            Discard recording
-          </button>
-        ) : (
+        {!p.recording && (
           <>
-            <button type="button" onClick={p.onCheckForm} disabled={p.checking || p.starting} className="btn btn-stage btn-lg">
-              {p.checking ? "Checking" : "Check form"}
-            </button>
-            <button type="button" onClick={p.onReset} disabled={p.starting} className="btn btn-stage btn-lg">
-              <RotateCcw className="max-[359px]:hidden" />
-              Reset count
-            </button>
+            <LiveAction icon={<PersonStanding />} word={p.checking ? "Wait" : "Form"} aria-label={p.checking ? "Checking" : "Check form"} onClick={p.onCheckForm} disabled={p.checking || p.starting} />
+            <LiveAction icon={<RotateCcw />} word="Reset" aria-label="Reset count" onClick={p.onReset} disabled={p.starting} />
           </>
         )}
+        <LiveAction
+          icon={p.recording ? <Square /> : <Mic />}
+          word={p.recording ? "Send" : "Speak"}
+          aria-label={p.recording ? "Stop recording and send" : "Speak to your spotter"}
+          data-live={p.recording}
+          onClick={p.onMic}
+          disabled={p.transcribing}
+        />
       </div>
       {p.callsLeft !== null && p.callsLeft <= 3 && (
         <p className="text-[13px] text-stage-ink-2">

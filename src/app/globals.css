@@ -499,6 +499,10 @@ body:has([data-live-workout]) .app-notice {
   bottom: auto;
   z-index: 60;
 }
+/* A confirmation is shown under the picture instead, so it never covers the user. An error stays on top. */
+body:has([data-live-workout]) .app-notice:not([data-kind="error"]) {
+  display: none;
+}
 .live-stage {
   visibility: visible;
   position: fixed;

@@ -23,6 +23,7 @@ export type CueKey =
   | "good_form"
   | "body_not_visible"
   | "get_in_position"
+  | "turn_side_on"
   | "squat_too_deep"
   | "squat_knee_protect"
   | "squat_back_rounding"
@@ -134,6 +135,12 @@ export const DESK_TORSO_PROTECTED: DepthLimit = { drift: 12, alert: 25 };
 export const DESK_SYMMETRY_MIN = 85;
 export const DESK_SYMMETRY_MIN_PROTECTED = 92;
 
+/**
+ * Above this the user faces the camera. Their knees then point at the lens, so a deep squat can read as a
+ * straight leg or as an impossible 20 degrees: depth cannot be judged, only counted.
+ */
+export const FACING_CAMERA_MIN = 0.45;
+
 export function squatKneeLimit(protectedKnee: boolean): DepthLimit {
   return protectedKnee ? SQUAT_KNEE_PROTECTED : SQUAT_KNEE_DEFAULT;
 }
@@ -223,7 +230,15 @@ function evaluateSquat(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
     primaryJoint: "knee",
     secondaryJoint: "hip",
   };
-  if (m.kneeAngle === null && m.leftKneeAngle === null && m.rightKneeAngle === null) return notVisible(frame);
+  // A joint outside the picture is a guess, so nothing is judged or shown from it.
+  const blind: Frame = { ...frame, primaryMetricValue: null, secondaryMetricValue: null };
+  if (m.legDrop === null) {
+    const base = notVisible(blind);
+    return m.hipY === null ? base : { ...base, formHint: "Move back until your feet are in the picture." };
+  }
+  if (m.facing !== null && m.facing > FACING_CAMERA_MIN) {
+    return { ...notVisible(blind), cueKey: "turn_side_on", formHint: "Turn side-on so your form can be checked." };
+  }
 
   const anyKnee = injury.leftKnee || injury.rightKnee;
   const findings: Finding[] = [];
@@ -505,6 +520,7 @@ export const CUE_TEXT_EN: Record<CueKey, string> = {
   good_form: "Great form, keep going.",
   body_not_visible: "Step back so I can see your whole body.",
   get_in_position: "Get into position to start.",
+  turn_side_on: "Turn side-on so I can check your form.",
   squat_too_deep: "Not so deep, ease up a little.",
   squat_knee_protect: "Shallower squat, protect your knee.",
   squat_back_rounding: "Chest up, keep your back straighter.",

@@ -290,7 +290,7 @@ export default function AppShell({
       {/* Content */}
       <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
         {notice && (
-          <div className="app-notice fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6">
+          <div data-kind={notice.kind} className="app-notice fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6">
             <div
               role="status"
               className="card enter flex items-start justify-between gap-3 px-4 py-3 max-lg:items-center max-lg:py-2 text-[13px] text-ink shadow-float"

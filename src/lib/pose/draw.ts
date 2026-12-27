@@ -85,7 +85,8 @@ export function drawBackdrop(ctx: CanvasRenderingContext2D, o: DrawOptions): voi
 export function drawSkeleton(
   ctx: CanvasRenderingContext2D,
   landmarks: readonly PoseLandmark[],
-  status: FormStatus,
+  /** Null while the form cannot be judged: the lines are then neutral, so they do not read as a warning. */
+  status: FormStatus | null,
   o: DrawOptions
 ): void {
   const pairs: [number, number][] = [
@@ -104,7 +105,7 @@ export function drawSkeleton(
   ];
   const unit = Math.max(2, o.height / 110);
   ctx.save();
-  ctx.strokeStyle = STATUS_COLORS[status].stroke;
+  ctx.strokeStyle = status ? STATUS_COLORS[status].stroke : STAGE.joint;
   ctx.lineWidth = unit * 1.3;
   ctx.lineCap = "round";
   for (const [a, b] of pairs) line(ctx, px(landmarks, a, o), px(landmarks, b, o));

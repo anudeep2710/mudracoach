@@ -161,6 +161,17 @@ export interface PoseMetrics {
   shoulderSymmetry: number | null;
   /** True when the shoulder is lower than the hip (a real forward fold / inversion). */
   shoulderBelowHip: boolean | null;
+  /** Height of the hips in the frame: 0 = top edge, 1 = bottom edge. Null when no hip is clearly seen. */
+  hipY: number | null;
+  /** Distance shoulder -> hip on `side`, as a fraction of the frame height. */
+  torsoLength: number | null;
+  /**
+   * How far the ankle is below the hip on `side`, as a fraction of the frame height. Null unless hip, knee and
+   * ankle are all inside the picture: the pose model also guesses joints that are outside it.
+   */
+  legDrop: number | null;
+  /** Shoulder width seen by the camera against torso length: near 0 side-on, about 0.7 facing the camera. */
+  facing: number | null;
 }
 
 export const EMPTY_METRICS: PoseMetrics = {
@@ -177,7 +188,19 @@ export const EMPTY_METRICS: PoseMetrics = {
   neckLean: null,
   shoulderSymmetry: null,
   shoulderBelowHip: null,
+  hipY: null,
+  torsoLength: null,
+  legDrop: null,
+  facing: null,
 };
+
+/** The hips lead the squat count, so they must be seen clearly, not just possibly. */
+const MIN_HIP_VISIBILITY = 0.5;
+
+/** Whether a landmark lies inside the picture, with a sliver of tolerance at the edges. */
+function inFrame(lm: PoseLandmark | undefined): boolean {
+  return !!lm && lm.x >= -0.02 && lm.x <= 1.02 && lm.y >= -0.02 && lm.y <= 1.02;
+}
 
 function vis(lm: PoseLandmark | undefined): number {
   if (!lm) return 0;
@@ -223,6 +246,11 @@ export function computePoseMetrics(landmarks: readonly PoseLandmark[] | null | u
   const torsoLean = torsoToVerticalDeg(shoulder, hip);
   const torsoLength = shoulder && hip ? Math.hypot(shoulder.x - hip.x, shoulder.y - hip.y) : null;
 
+  const hips = [landmarks[LM.leftHip], landmarks[LM.rightHip]].filter((lm) => Number.isFinite(lm.y) && vis(lm) >= MIN_HIP_VISIBILITY);
+  const legInFrame = (L ? [LM.leftHip, LM.leftKnee, LM.leftAnkle] : [LM.rightHip, LM.rightKnee, LM.rightAnkle]).every((i) => inFrame(landmarks[i]));
+  const leftShoulder = pt(LM.leftShoulder);
+  const rightShoulder = pt(LM.rightShoulder);
+
   return {
     side,
     kneeAngle: angleDeg(hip, knee, ankle),
@@ -237,5 +265,9 @@ export function computePoseMetrics(landmarks: readonly PoseLandmark[] | null | u
     neckLean: segmentToVerticalDeg(shoulder, ear),
     shoulderSymmetry: shoulderSymmetryPct(pt(LM.leftShoulder), pt(LM.rightShoulder), torsoLength),
     shoulderBelowHip: shoulder && hip ? shoulder.y > hip.y : null,
+    hipY: hips.length > 0 ? hips.reduce((sum, lm) => sum + lm.y, 0) / hips.length : null,
+    torsoLength,
+    legDrop: hip && knee && ankle && legInFrame ? ankle.y - hip.y : null,
+    facing: leftShoulder && rightShoulder && torsoLength ? Math.abs(leftShoulder.x - rightShoulder.x) / torsoLength : null,
   };
 }

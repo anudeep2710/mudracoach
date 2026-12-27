@@ -69,6 +69,8 @@ export function buildTelemetry(
   evaluation: FormEvaluation,
   counter: RepCounterState
 ): PoseTelemetry {
+  /** An angle that could not be measured is left out, so it is never shown, sent or saved. */
+  const seen = (angle: number | null) => (evaluation.measurable ? angle : null);
   return {
     exercise,
     source,
@@ -82,9 +84,9 @@ export function buildTelemetry(
     primaryMetricValue: evaluation.primaryMetricValue,
     secondaryMetricLabel: evaluation.secondaryMetricLabel,
     secondaryMetricValue: evaluation.secondaryMetricValue,
-    kneeAngle: metrics.kneeAngle,
-    backAngle: metrics.backAngle,
-    elbowAngle: metrics.elbowAngle,
+    kneeAngle: seen(metrics.kneeAngle),
+    backAngle: seen(metrics.backAngle),
+    elbowAngle: seen(metrics.elbowAngle),
     shoulderSymmetry: metrics.shoulderSymmetry,
     reps: counter.reps,
     holdSeconds: holdSeconds(counter),

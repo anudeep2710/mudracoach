@@ -30,6 +30,9 @@ import {
 import { playRepChime } from "@/lib/sound";
 import type { DocumentScan, UserProfile, UserQuota } from "@/lib/types";
 
+/** How long a tip stays on the full-screen set. */
+const LIVE_TIP_MS = 12_000;
+
 interface SpotterWorkspaceProps {
   user: UserProfile;
   quota: UserQuota | null;
@@ -95,7 +98,7 @@ export default function SpotterWorkspace({
   const nativeLang = langTag(language.code);
 
   const status = !telemetry.tracked
-    ? { tone: "stage-idle", label: "Step into the frame" }
+    ? { tone: "stage-idle", label: telemetry.formHint || "Step into the frame" }
     : telemetry.status === "alert"
     ? { tone: "stage-bad", label: telemetry.formHint || "Stop and adjust" }
     : telemetry.status === "drift"
@@ -335,6 +338,18 @@ export default function SpotterWorkspace({
   useEffect(() => {
     if (!immersive) setConfirmLeave(false);
   }, [immersive]);
+  // A tip is about the moment it was given, so it leaves the set after a while, and a correction leaves as
+  // soon as the form is right again. The page itself keeps the last one for later.
+  const [tipFresh, setTipFresh] = useState(false);
+  useEffect(() => {
+    if (!coach.voiceCue) return;
+    setTipFresh(true);
+    const timer = window.setTimeout(() => setTipFresh(false), LIVE_TIP_MS);
+    return () => window.clearTimeout(timer);
+  }, [coach.voiceCue]);
+  // Out of view, getting back in view matters more than a correction. A reply the user asked for always shows.
+  const stillWrong = telemetry.tracked && telemetry.status !== "good";
+  const liveTip = coach.voiceCue && tipFresh && (!coach.voiceCue.auto || stillWrong) ? coach.voiceCue.text : null;
   const stopRequested = () => {
     if (liveCount > 0 && !(isDesk && holdSaved)) setConfirmLeave(true);
     else engine.stopCamera();
@@ -524,24 +539,21 @@ export default function SpotterWorkspace({
             <div key="picture" className={immersive ? "live-picture" : "h-full w-full"}>
               {/* The whole picture is shown, never cropped, so the user can see whether they are in the frame. */}
               <canvas ref={engine.canvasRef} width={640} height={360} className="h-full w-full object-contain" />
-              {immersive &&
-                engine.camera === "on" &&
-                (restEndsAt !== null ? (
-                  <LiveFigure label="Rest" value={<RestCountdown key={restEndsAt} endsAt={restEndsAt} onEnd={endRest} />} />
-                ) : (
-                  <LiveFigure
-                    label={isDesk ? "Seconds held" : "Reps"}
-                    value={isDesk ? telemetry.holdSeconds : telemetry.reps}
-                    goal={target > 0 ? String(target) : undefined}
-                  />
-                ))}
             </div>
             {immersive && (
               <LivePanel
                 starting={engine.camera === "starting"}
+                figure={
+                  restEndsAt !== null ? (
+                    <LiveFigure label="Rest" value={<RestCountdown key={restEndsAt} endsAt={restEndsAt} onEnd={endRest} />} />
+                  ) : (
+                    <LiveFigure label={isDesk ? "Seconds held" : "Reps"} value={liveCount} goal={target > 0 ? String(target) : undefined} />
+                  )
+                }
+                notice={coach.notice && coach.notice.kind !== "error" ? coach.notice.text : null}
                 tone={status.tone}
                 status={status.label}
-                cue={coach.voiceCue?.text ?? null}
+                cue={liveTip}
                 cueLang={nativeLang}
                 onReplay={() => void coach.replayCue()}
                 messages={

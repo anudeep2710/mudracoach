@@ -15,7 +15,7 @@ import { computePoseMetrics, type PoseLandmark } from "@/lib/pose/angles";
 import { demoLandmarks, type DemoScenario } from "@/lib/pose/demo";
 import { createDriftState, stepDrift, type DriftState } from "@/lib/pose/drift";
 import { drawAngleOverlay, drawBackdrop, drawSilhouette, drawSkeleton, type DrawOptions } from "@/lib/pose/draw";
-import { createRepCounter, updateRepCounter, type RepCounterState } from "@/lib/pose/repCounter";
+import { createRepCounter, restartCount, updateRepCounter, type RepCounterState } from "@/lib/pose/repCounter";
 import { evaluatePose, type ExerciseName } from "@/lib/pose/rules";
 import { buildTelemetry, initialTelemetry, type PoseSource, type PoseTelemetry } from "@/lib/pose/telemetry";
 
@@ -128,7 +128,8 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
   const runTokenRef = useRef(0);
 
   const resetCounter = useCallback(() => {
-    counterRef.current = createRepCounter(exerciseRef.current);
+    const counter = counterRef.current;
+    counterRef.current = counter.exercise === exerciseRef.current ? restartCount(counter) : createRepCounter(exerciseRef.current);
     driftRef.current = { ...driftRef.current, badSinceMs: null };
     lastEmitRef.current = 0; // publish the reset on the next frame
   }, []);
@@ -214,6 +215,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
     releaseStream();
     releaseLandmarker();
     resetCounter();
+    counterRef.current = createRepCounter(exerciseRef.current); // the demo figure stands somewhere else
     setCamera("off");
   }, [cancelFrame, releaseLandmarker, releaseStream, resetCounter]);
 
@@ -280,6 +282,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
 
         liveRef.current = true; // the demo loop stops feeding the counter from this instant
         resetCounter(); // demo reps never carry over into a real session
+        counterRef.current = createRepCounter(exerciseRef.current); // nor does the place where the demo figure stands
         driftRef.current = createDriftState();
         setCamera("on");
 
@@ -325,7 +328,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
             ctx.restore();
 
             if (lastLandmarks && lastResult) {
-              drawSkeleton(ctx, lastLandmarks, lastResult.evaluation.status, draw);
+              drawSkeleton(ctx, lastLandmarks, lastResult.evaluation.measurable ? lastResult.evaluation.status : null, draw);
               drawAngleOverlay(ctx, lastLandmarks, lastResult.metrics, lastResult.evaluation, draw);
             }
           }

@@ -91,6 +91,8 @@ export interface VoiceCue {
   latencyMs: number | null;
   /** What actually made sound: Bulbul audio, the browser's own voice, or nothing. */
   spokenBy: "bulbul" | "browser" | "none";
+  /** True for a correction the app gave by itself, false or missing for one the user asked for. */
+  auto?: boolean;
 }
 
 export interface VoiceCommandView {
@@ -344,7 +346,7 @@ function metric(label: string, value: number | null): string {
 function describePose(pose: PoseTelemetry | null): string {
   if (!pose) return "";
   const who = pose.source === "live" ? "Athlete's camera" : "Guided demo figure (not the athlete)";
-  if (!pose.tracked) return `${who}: body not fully visible, no angles measured.`;
+  if (!pose.tracked) return `${who}: no angles measured. ${pose.formHint || "Body not fully visible."}`;
   const parts = [
     metric(pose.primaryMetricLabel, pose.primaryMetricValue),
     metric(pose.secondaryMetricLabel, pose.secondaryMetricValue),
@@ -672,6 +674,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     const usesKnee = pose.exercise === "Squat" || pose.exercise === "Surya Namaskar";
     const usesBack = pose.exercise === "Squat" || pose.exercise === "Desk Posture";
 
+    // Squats counted from the front have no angles. The pose at the moment of saving says nothing about them.
+    const countedSquat = pose.exercise === "Squat" && pose.reps > 0;
+
     const forUser = currentUser.id;
     const gen = sessionGenRef.current;
     savingRef.current = true;
@@ -680,8 +685,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       id: newSetId(),
       exercise: pose.exercise,
       reps: pose.reps,
-      avgKneeAngle: usesKnee ? pose.lastRepBottomAngle ?? pose.kneeAngle : null,
-      avgBackAngle: usesBack ? pose.lastRepMinBackAngle ?? pose.backAngle : null,
+      avgKneeAngle: usesKnee ? pose.lastRepBottomAngle ?? (countedSquat ? null : pose.kneeAngle) : null,
+      avgBackAngle: usesBack ? pose.lastRepMinBackAngle ?? (countedSquat ? null : pose.backAngle) : null,
       formScore: lastEval ? Math.round(lastEval.event.formScore * 100) : null,
       swappedExercise: lastEval?.swappedExercise ?? null,
       languageCode: languageRef.current.code,
@@ -789,6 +794,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             mode: "preview",
             latencyMs: null,
             spokenBy,
+            auto: true,
           });
           return;
         }
