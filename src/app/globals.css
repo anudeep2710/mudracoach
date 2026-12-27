@@ -221,6 +221,11 @@ body {
   .btn-stage:hover:not(:disabled) {
     background-color: #33302c;
   }
+  /* The main action on the dark stage. */
+  .btn-live {
+    background-color: var(--color-stage-ink);
+    color: var(--color-stage);
+  }
   @media (pointer: coarse) {
     .btn, .nav-row {
       height: auto;
@@ -452,7 +457,8 @@ body {
 }
 
 .enter {
-  animation: enter 360ms var(--ease-ui) both;
+  /* Not "both": a transform kept after the entrance would trap the full-screen camera inside the page. */
+  animation: enter 360ms var(--ease-ui) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -472,4 +478,50 @@ body {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/*
+  A set on a phone. The camera, count and controls fill the screen and the rest of the page is hidden,
+  also from the keyboard and screen readers. Upright: bar, picture, controls. Turned: picture on the left.
+*/
+[data-live-workout] {
+  visibility: hidden;
+}
+body:has([data-live-workout]) {
+  overflow: hidden;
+}
+body:has([data-live-workout]) a[href="#main-content"],
+body:has([data-live-workout]) .app-chrome {
+  visibility: hidden;
+}
+body:has([data-live-workout]) .app-notice {
+  top: calc(4rem + env(safe-area-inset-top));
+  bottom: auto;
+  z-index: 60;
+}
+.live-stage {
+  visibility: visible;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  z-index: 50;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.live-picture {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+@media (orientation: landscape) {
+  .live-stage {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 42%);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .live-picture {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
 }

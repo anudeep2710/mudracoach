@@ -255,7 +255,7 @@ export default function AppShell({
       </aside>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex min-h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-2 border-b border-line bg-page px-4 pt-[env(safe-area-inset-top)] lg:hidden">
+      <header className="app-chrome sticky top-0 z-30 flex min-h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-2 border-b border-line bg-page px-4 pt-[env(safe-area-inset-top)] lg:hidden">
         <Wordmark onClick={() => onTabChange("spotter")} />
 
         <div className="flex items-center gap-2">
@@ -290,10 +290,10 @@ export default function AppShell({
       {/* Content */}
       <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
         {notice && (
-          <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6">
+          <div className="app-notice fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 sm:left-auto sm:right-6 sm:max-w-md lg:bottom-6">
             <div
               role="status"
-              className="card enter flex items-start justify-between gap-3 px-4 py-3 text-[13px] text-ink shadow-float"
+              className="card enter flex items-start justify-between gap-3 px-4 py-3 max-lg:items-center max-lg:py-2 text-[13px] text-ink shadow-float"
             >
               <span className="flex items-start gap-2">
                 <span className="dot mt-1.5" data-tone={NOTICE_TONE[notice.kind]} />
@@ -332,7 +332,7 @@ export default function AppShell({
 
       {/* Mobile tab bar */}
       <nav
-        className="tabbar safe-pb fixed bottom-0 left-0 right-0 z-30 grid grid-cols-4 border-t border-line bg-page pt-2 lg:hidden"
+        className="app-chrome tabbar safe-pb fixed bottom-0 left-0 right-0 z-30 grid grid-cols-4 border-t border-line bg-page pt-2 lg:hidden"
         aria-label="Mobile navigation"
       >
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
