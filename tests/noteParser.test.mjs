@@ -21,6 +21,7 @@ test("sets", () => {
     ["bench press 3x60 kg", []], ["3 x 12 kg", []], ["squats felt good", []], ["Skipped 3x12 squats", []],
     ["Tomorrow 3x12 squats", []], ["0 squats", []], ["99 x 12 squats", []], ["", []],
     ["Squats 3x12, pushups 3x10", ["3x12 Squat", "3x10 Pushup"]], ["Squats 3x12 pushups 3x10", ["3x12 Squat", "3x10 Pushup"]],
+    ["15 squats, 3x10 pushups", ["1x15 Squat", "3x10 Pushup"]], ["20 lunges 4x10 pushups", ["1x20 Lunge", "4x10 Pushup"]],
     ["Pushups 20, squats 30", []], ["20 किलो barbell squat", []], ["30 सेकंड plank", []], ["आज 3x12 squats किए", ["3x12 Squat"]],
     ["twenty five squats", ["1x25 Squat"]], ["twenty-five squats", ["1x25 Squat"]], ["one hundred and twenty squats", []], ["1,200 squats", []],
     ["3 sets of 12-15 squats", []], ["3-4 sets of 12 squats", []], ["12 to 15 squats", []], ["15 squats, rest, 15 squats", ["2x15 Squat"]],

@@ -123,9 +123,9 @@ function setsInPart(part: string): DetectedSet[] {
   if (RANGE.test(part)) return [];
   let text = ` ${part.replace(/[^a-z0-9\p{L}\p{M}]+/gu, " ").trim()} `;
   const found: { at: number; set: DetectedSet }[] = [];
-  // "squats 3x12 pushups 3x10" names the exercise first; "3x12 squats 3x10 pushups" the numbers. Whichever comes first decides.
-  const [nameAt, numbersAt] = [NAME_FIRST, NUMBERS_FIRST].map((p) => text.search(new RegExp(p.re.source)));
-  const nameFirst = nameAt >= 0 && (numbersAt < 0 || nameAt < numbersAt);
+  // "squats 3x12 pushups 3x10" names the exercise first; "15 squats, 3x10 pushups" the numbers. Whichever comes first decides.
+  const nameAt = text.search(new RegExp(`\\b${EXERCISE}`));
+  const nameFirst = nameAt >= 0 && nameAt < text.search(/\d/);
   for (const { re, read } of nameFirst ? [NAME_FIRST, NUMBERS_FIRST, REPS_ONLY] : [NUMBERS_FIRST, NAME_FIRST, REPS_ONLY]) {
     for (const m of [...text.matchAll(re)]) {
       const { sets, reps, alias } = read(m);
