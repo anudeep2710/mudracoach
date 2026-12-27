@@ -44,6 +44,11 @@ function profileFacts(user: UserProfile): string {
   ]
     .filter(Boolean)
     .join(", ");
+  const physio = user.activePhysioNote
+    ? user.activePhysioNote.slice(0, 1200)
+    : user.physioNoteUnreadable
+    ? "a note is saved but could not be read just now, so assume there are restrictions and keep advice gentle"
+    : "none";
   return [
     `- Body: ${body || "not provided"}`,
     `- Goal: ${user.fitnessGoal}`,
@@ -51,7 +56,7 @@ function profileFacts(user: UserProfile): string {
     `- Where they train (use only equipment available there): ${user.workoutSetting}`,
     `- Diet: ${DIET_LABELS[user.dietPreference] ?? user.dietPreference}`,
     `- Injury flags (never load these areas): ${user.injuryFlags.length ? user.injuryFlags.join(", ") : "none reported"}`,
-    `- Active physio note (follow it over everything else): ${user.activePhysioNote ? user.activePhysioNote.slice(0, 1200) : "none"}`,
+    `- Active physio note (follow it over everything else): ${physio}`,
   ].join("\n");
 }
 

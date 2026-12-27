@@ -238,6 +238,11 @@ export function parseProfilePatch(body: Record<string, unknown>): ProfilePatch {
     if (!v) throw new HttpError(400, "injuryFlags must be an array of up to 12 short strings.");
     patch.injuryFlags = v;
   }
+  if (body.addInjuryFlag !== undefined) {
+    const v = asString(body.addInjuryFlag, 60);
+    if (!v || patch.injuryFlags) throw new HttpError(400, "addInjuryFlag must be one short string, sent without injuryFlags.");
+    patch.addInjuryFlag = v;
+  }
   if (body.activePhysioNote !== undefined) {
     if (typeof body.activePhysioNote !== "string" || body.activePhysioNote.length > 2000) {
       throw new HttpError(400, "activePhysioNote must be a string of at most 2000 characters.");

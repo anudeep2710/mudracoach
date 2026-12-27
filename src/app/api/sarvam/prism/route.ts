@@ -181,7 +181,11 @@ export async function POST(req: NextRequest) {
       athlete_profile: {
         name: user.fullName,
         injury_flags: user.injuryFlags.length ? user.injuryFlags : "none reported",
-        active_physio_note: user.activePhysioNote ? user.activePhysioNote.slice(0, 1200) : "none",
+        active_physio_note: user.activePhysioNote
+          ? user.activePhysioNote.slice(0, 1200)
+          : user.physioNoteUnreadable
+          ? "a note is saved but could not be read just now, so assume there are restrictions and keep advice gentle"
+          : "none",
         coaching_tone: user.coachingTone,
         workout_setting: user.workoutSetting,
         fitness_goal: user.fitnessGoal,

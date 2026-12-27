@@ -35,7 +35,8 @@ export default function CommandPalette({ commands, onClose }: { commands: Palett
 
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [index, shown]);
+    // Not on `commands`: the screen behind re-renders often, and that must not pull the list back while it is scrolled.
+  }, [index, query]);
 
   const choose = (command: PaletteCommand | undefined) => {
     if (!command) return;

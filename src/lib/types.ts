@@ -74,7 +74,10 @@ export type ProfilePatch = Partial<
     | "dailyTargetReps"
     | "onboardingComplete"
   >
->;
+> & {
+  /** Adds one focus area to whatever is stored, so a screen holding an older list cannot drop another one. */
+  addInjuryFlag?: string;
+};
 
 /** "camera" = counted by Spotter. "manual" = typed in by the user, so it has no form score or angles. */
 export type SetSource = "camera" | "manual";
@@ -145,7 +148,8 @@ export interface SessionStats {
   avgFormScore: number | null;
 }
 
-export type NewWorkoutSession = Omit<WorkoutSession, "id" | "userId" | "createdAt">;
+/** `id` is chosen by the app for a camera set, so sending the same set twice saves it once. */
+export type NewWorkoutSession = Omit<WorkoutSession, "id" | "userId" | "createdAt"> & { id?: string };
 export type NewPrismEvent = Omit<PrismEvent, "id" | "userId" | "createdAt">;
 export type NewDocumentScan = Omit<DocumentScan, "id" | "userId" | "createdAt">;
 export type NewVoiceLog = Omit<VoiceLog, "id" | "userId" | "createdAt">;

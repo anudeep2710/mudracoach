@@ -280,6 +280,7 @@ function Home() {
           quota={auth.quota}
           coach={coach}
           activePhysioNote={user.activePhysioNote}
+          noteUnreadable={user.physioNoteUnreadable === true}
           onSyncNoteToProfile={auth.updateProfile}
           onPractice={(movement) => {
             if (isExerciseName(movement)) goTo("spotter", movement);

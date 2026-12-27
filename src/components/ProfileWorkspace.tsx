@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, LogOut } from "lucide-react";
 import ActiveSessions from "@/components/ActiveSessions";
 import AthleteSnapshot from "@/components/AthleteSnapshot";
@@ -71,6 +71,8 @@ export default function ProfileWorkspace({
     setNoteBase(user.activePhysioNote);
     setActivePhysioNote(user.activePhysioNote);
   }, [noteEdited, noteBase, user.activePhysioNote]);
+  const noteRef = useRef(activePhysioNote);
+  noteRef.current = activePhysioNote;
   const editNote = (text: string) => {
     setActivePhysioNote(text);
     writePhysioDraft(user.id, noteBase, text);
@@ -88,6 +90,18 @@ export default function ProfileWorkspace({
   useEffect(() => {
     setPreferredLanguage(user.preferredLanguage);
   }, [user.preferredLanguage]);
+
+  // A focus area added or removed elsewhere while this form is open is followed too; choices made here stay.
+  const seenFlagsRef = useRef(user.injuryFlags);
+  useEffect(() => {
+    const before = seenFlagsRef.current;
+    const now = user.injuryFlags;
+    seenFlagsRef.current = now;
+    setInjuryFlags((prev) => [
+      ...prev.filter((f) => now.includes(f) || !before.includes(f)),
+      ...now.filter((f) => !before.includes(f) && !prev.includes(f)),
+    ]);
+  }, [user.injuryFlags]);
 
   const toggleInjury = (flag: string) => {
     setInjuryFlags((prev) => (prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]));
@@ -123,7 +137,15 @@ export default function ProfileWorkspace({
     if (res.ok) {
       // A blank name is not saved, so show the name that was kept.
       setFullName((name) => name.trim() || user.fullName);
-      if (sentNote !== null) resetNote(res.user.activePhysioNote);
+      if (sentNote !== null) {
+        const saved = res.user.activePhysioNote;
+        if (noteRef.current === sentNote) resetNote(saved);
+        else {
+          // More was typed while this was being saved: keep it, as an edit of the note just saved.
+          setNoteBase(saved);
+          writePhysioDraft(user.id, saved, noteRef.current);
+        }
+      }
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 3000);
     }

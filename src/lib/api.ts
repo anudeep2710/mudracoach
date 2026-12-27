@@ -124,7 +124,8 @@ async function request(path: string, init?: RequestInit): Promise<ApiResult<unkn
 
   if (!res.ok) {
     const message = isRecord(body) && typeof body.error === "string" && body.error ? body.error : `Request failed (HTTP ${res.status}).`;
-    return { ok: false, status: res.status, error: message };
+    const code = isRecord(body) && typeof body.code === "string" ? body.code : undefined;
+    return { ok: false, status: res.status, error: message, ...(code ? { code } : {}) };
   }
   return { ok: true, status: res.status, data: body };
 }
@@ -531,6 +532,8 @@ export interface NewPrismEventInput {
 }
 
 export interface NewSessionInput {
+  /** Chosen here so that sending the same set again cannot store it twice. */
+  id: string;
   exercise: string;
   reps: number;
   avgKneeAngle?: number | null;
@@ -607,6 +610,7 @@ export async function createSession(
   const res = await request(
     "/api/sessions",
     jsonInit("POST", {
+      id: input.id,
       exercise,
       reps: Math.round(clamp(input.reps, 0, 10000)),
       avgKneeAngle: inRange(input.avgKneeAngle, 0, 360),

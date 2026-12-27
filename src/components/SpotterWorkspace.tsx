@@ -226,8 +226,8 @@ export default function SpotterWorkspace({
 
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [restDone, setRestDone] = useState(false);
-  /** A finished set whose automatic save failed. Its count is kept here because the counter has moved on. */
-  const [unsaved, setUnsaved] = useState<PoseTelemetry | null>(null);
+  // Finished sets whose automatic save failed live in the coach, so leaving this tab does not lose them.
+  const unsaved = coach.unsavedSets;
   const [holdSaved, setHoldSaved] = useState(false);
   const savingSetRef = useRef(false);
   /** The target is acted on once per set. It re-arms when the count is back below the target. */
@@ -266,20 +266,18 @@ export default function SpotterWorkspace({
     engine.resetCounter();
     startRest();
     try {
-      const ok = await coach.saveSession(pose);
-      if (!mountedRef.current) return;
-      if (!ok) setUnsaved(pose);
-      else if (pose.exercise === "Desk Posture") setHoldSaved(true);
+      const ok = await coach.saveSession(pose, { keepOnFailure: true });
+      if (mountedRef.current && ok && pose.exercise === "Desk Posture") setHoldSaved(true);
     } finally {
       savingSetRef.current = false;
     }
   };
 
   const retryUnsaved = async () => {
-    if (!unsaved || savingSetRef.current) return;
+    if (unsaved.length === 0 || savingSetRef.current) return;
     savingSetRef.current = true;
     try {
-      if (await coach.saveSession(unsaved)) setUnsaved(null);
+      await coach.retryUnsavedSets();
     } finally {
       savingSetRef.current = false;
     }
@@ -592,18 +590,20 @@ export default function SpotterWorkspace({
             {targetReached && !prefs.autoSave && <p>Target reached. Save the set, or keep going.</p>}
             {isDesk && holdSaved && prefs.autoSave && <p>Hold saved. Choose Reset count to time another one.</p>}
           </div>
-          {unsaved && (
+          {unsaved.length > 0 && (
             <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px] text-ink">
               <span>
-                {unsaved.exercise === "Desk Posture"
-                  ? `Your ${unsaved.holdSeconds}s hold was not saved.`
-                  : `Your set of ${unsaved.reps} ${sentenceCase(unsaved.exercise)} was not saved.`}
+                {unsaved.length > 1
+                  ? `${unsaved.length} sets were not saved: ${unsaved.map(({ input, holdSeconds }) => (input.exercise === "Desk Posture" ? `${holdSeconds}s hold` : `${input.reps} ${sentenceCase(input.exercise)}`)).join(", ")}.`
+                  : unsaved[0].input.exercise === "Desk Posture"
+                  ? `Your ${unsaved[0].holdSeconds}s hold was not saved.`
+                  : `Your set of ${unsaved[0].input.reps} ${sentenceCase(unsaved[0].input.exercise)} was not saved.`}
               </span>
               <span className="flex gap-2">
                 <button type="button" onClick={() => void retryUnsaved()} disabled={coach.busy.saving} className="btn btn-secondary btn-sm">
                   Try again
                 </button>
-                <button type="button" onClick={() => setUnsaved(null)} className="btn btn-ghost btn-sm">
+                <button type="button" onClick={coach.discardUnsavedSets} className="btn btn-ghost btn-sm">
                   Discard
                 </button>
               </span>

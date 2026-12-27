@@ -17,6 +17,8 @@ interface ChartWorkspaceProps {
   quota: UserQuota | null;
   coach: UseCoachResult;
   activePhysioNote: string;
+  /** A note is saved but cannot be read just now, so replacing it needs a clear warning. */
+  noteUnreadable: boolean;
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
   /** Opens the Spotter tab on a movement a report's exercise suggestion names. */
   onPractice: (movement: string) => void;
@@ -47,6 +49,7 @@ export default function ChartWorkspace({
   quota,
   coach,
   activePhysioNote,
+  noteUnreadable,
   onSyncNoteToProfile,
   onPractice,
 }: ChartWorkspaceProps) {
@@ -356,8 +359,11 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
               {note && confirming && !noteIsActive && (
                 <section aria-labelledby="spotter-note-confirmation" className="well space-y-3 p-4">
                   <h3 id="spotter-note-confirmation" className="label">
-                    {activePhysioNote ? "Replace your active physio note?" : "Save as your active physio note?"}
+                    {activePhysioNote || noteUnreadable ? "Replace your active physio note?" : "Save as your active physio note?"}
                   </h3>
+                  {noteUnreadable && (
+                    <p className="text-sm text-bad">You already have a saved note, but it cannot be read right now. Replacing it removes it for good.</p>
+                  )}
                   <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm text-ink-2">{note}</p>
                   {saveError && <p role="alert" className="text-sm text-bad">Could not save the note. {saveError}</p>}
                   <div className="flex flex-wrap gap-2">
@@ -365,7 +371,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       Cancel
                     </button>
                     <button type="button" onClick={() => void applyNote()} disabled={saving} className="btn btn-primary">
-                      {saving ? "Saving…" : activePhysioNote ? "Replace note" : "Save note"}
+                      {saving ? "Saving…" : activePhysioNote || noteUnreadable ? "Replace note" : "Save note"}
                     </button>
                   </div>
                 </section>

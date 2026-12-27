@@ -9,7 +9,7 @@ import {
   readJsonBody,
   requireUser,
 } from "@/lib/http";
-import { getRepository } from "@/lib/repository";
+import { DailyTargetUnavailableError, getRepository } from "@/lib/repository";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +32,12 @@ export async function PATCH(req: NextRequest) {
     const patch = parseProfilePatch(body);
     if (Object.keys(patch).length === 0) throw new HttpError(400, "No valid profile fields to update.");
 
-    const updated = await getRepository().updateUser(user.id, patch);
+    const updated = await getRepository()
+      .updateUser(user.id, patch)
+      .catch((err: unknown) => {
+        if (!(err instanceof DailyTargetUnavailableError)) throw err;
+        throw new HttpError(503, "Your own daily target cannot be saved right now. Clear it to save the rest, or try again later.");
+      });
     if (!updated) throw new HttpError(404, "Profile not found.");
     return NextResponse.json({ user: toPublicUser(updated) });
   });

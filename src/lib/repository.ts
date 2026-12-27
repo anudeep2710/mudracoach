@@ -106,7 +106,7 @@ function toInt(value: number | null): number | null {
 }
 
 // Whitelisted camelCase -> column map. Column names in SQL only ever come from here.
-const PROFILE_COLUMNS: Record<keyof ProfilePatch, string> = {
+const PROFILE_COLUMNS: Record<Exclude<keyof ProfilePatch, "addInjuryFlag">, string> = {
   fullName: "full_name",
   preferredLanguage: "preferred_language",
   coachingTone: "coaching_tone",
@@ -123,7 +123,12 @@ const PROFILE_COLUMNS: Record<keyof ProfilePatch, string> = {
   dailyTargetReps: "daily_target_reps",
   onboardingComplete: "onboarding_complete",
 };
-const PROFILE_KEYS = Object.keys(PROFILE_COLUMNS) as (keyof ProfilePatch)[];
+const PROFILE_KEYS = Object.keys(PROFILE_COLUMNS) as (keyof typeof PROFILE_COLUMNS)[];
+/** At most this many focus areas are kept, matching what the profile form may send. */
+const MAX_INJURY_FLAGS = 12;
+
+/** Thrown when a daily target cannot be kept because the database has not been upgraded yet. */
+export class DailyTargetUnavailableError extends Error {}
 
 /** Audit entries older than this are removed when the admin next opens the log. */
 const AUDIT_KEEP_DAYS = 90;
@@ -131,6 +136,8 @@ const AUDIT_KEEP_DAYS = 90;
 /** "asha@example.com" -> "as***@example.com": enough to recognise an account, not to harvest it. */
 export function maskEmail(email: string | null | undefined): string | null {
   if (!email) return null;
+  // The box can hold anything, even a password typed in the wrong place, so only a real address is shown in part.
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return "***";
   const at = email.lastIndexOf("@");
   return at < 1 ? "***" : `${email.slice(0, Math.min(2, at - 1))}***${email.slice(at)}`.slice(0, 120);
 }
@@ -352,7 +359,7 @@ const neonRepository: Repository = {
     if (patch.dailyTargetSets !== undefined || patch.dailyTargetReps !== undefined) {
       if (!(await ensureSchema())) {
         // Without the new columns there is nowhere to keep a goal. The rest of the profile must still save.
-        if (patch.dailyTargetSets != null || patch.dailyTargetReps != null) throw new Error("daily target columns are missing");
+        if (patch.dailyTargetSets != null || patch.dailyTargetReps != null) throw new DailyTargetUnavailableError("daily target columns are missing");
         const { dailyTargetSets, dailyTargetReps, ...rest } = patch;
         void dailyTargetSets;
         void dailyTargetReps;
@@ -371,6 +378,14 @@ const neonRepository: Repository = {
         params.push(key === "activePhysioNote" ? encryptField(String(value)) : value);
         sets.push(`${PROFILE_COLUMNS[key]} = $${params.length}`);
       }
+    }
+    if (patch.addInjuryFlag) {
+      params.push(patch.addInjuryFlag);
+      const flag = `to_jsonb($${params.length}::text)`;
+      // Merged by the database itself, so two taps at the same moment both count.
+      sets.push(
+        `injury_flags = CASE WHEN injury_flags @> ${flag} OR jsonb_array_length(injury_flags) >= ${MAX_INJURY_FLAGS} THEN injury_flags ELSE injury_flags || ${flag} END`
+      );
     }
     if (sets.length === 0) return this.getUserById(id);
     params.push(id);
@@ -525,9 +540,10 @@ const neonRepository: Repository = {
          (id, user_id, exercise, reps, avg_knee_angle, avg_back_angle, form_score, swapped_exercise, language_code, mode${upgraded ? ", source" : ""})
        SELECT new_id::uuid, $2::uuid, $3::text, $4::int, $5::int, $6::int, $7::int, $8::text, $9::text, $10::text${upgraded ? ", $11::text" : ""}
        FROM jsonb_array_elements_text($1::jsonb) AS new_id
+       ON CONFLICT (id) DO NOTHING
        RETURNING *`,
       [
-        JSON.stringify(Array.from({ length: count }, () => randomUUID())),
+        JSON.stringify(Array.from({ length: count }, () => (count === 1 && input.id) || randomUUID())),
         userId,
         input.exercise,
         toInt(input.reps) ?? 0,
@@ -540,7 +556,8 @@ const neonRepository: Repository = {
         ...(upgraded ? [input.source] : []),
       ]
     );
-    return rows.map(mapWorkout);
+    // Before the upgrade the row has no source, so the answer still says how this set was entered.
+    return rows.map((row) => ({ ...mapWorkout(row), source: input.source }));
   },
 
   async listWorkoutSessions(userId, limit) {
@@ -832,6 +849,9 @@ const memoryRepository: Repository = {
       const value = patch[key];
       if (value !== undefined) next[key] = value;
     }
+    if (patch.addInjuryFlag && !user.injuryFlags.includes(patch.addInjuryFlag) && user.injuryFlags.length < MAX_INJURY_FLAGS) {
+      next.injuryFlags = [...user.injuryFlags, patch.addInjuryFlag];
+    }
     next.updatedAt = new Date().toISOString();
     const updated = next as unknown as UserRecord;
     mem().users.set(id, updated);
@@ -956,7 +976,7 @@ const memoryRepository: Repository = {
 
   async createWorkoutSession(userId, input) {
     const session: WorkoutSession = {
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       userId,
       exercise: input.exercise,
       reps: toInt(input.reps) ?? 0,

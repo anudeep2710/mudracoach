@@ -196,6 +196,22 @@ export interface UseCoachOptions {
   onUsageChanged?: () => void;
 }
 
+/** randomUUID exists only on https and localhost, so a phone opening the app by plain address gets the long way. */
+function newSetId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** A set that was finished but not stored. It holds exactly what will be sent again. */
+export interface UnsavedSet {
+  input: api.NewSessionInput;
+  holdSeconds: number;
+}
+
 export interface UseCoachResult {
   products: ProductStatusMap;
   /** How many of the 7 products returned a real Sarvam result on their last call. */
@@ -231,7 +247,11 @@ export interface UseCoachResult {
   /** Stops an automatic correction that is being spoken; leaves a requested reply playing. */
   stopAutoCue: () => void;
   /** Saves the set just done on camera. `pose` defaults to the latest one tracked. */
-  saveSession: (pose?: PoseTelemetry) => Promise<boolean>;
+  saveSession: (pose?: PoseTelemetry, opts?: { keepOnFailure?: boolean }) => Promise<boolean>;
+  /** Finished sets that could not be saved, oldest first. Kept while the app is open, whichever tab is showing. */
+  unsavedSets: UnsavedSet[];
+  retryUnsavedSets: () => Promise<void>;
+  discardUnsavedSets: () => void;
   /** Saves sets done away from the camera. No AI call. */
   logManualSets: (input: { exercise: string; reps: number; sets: number }) => Promise<boolean>;
   loadHistory: () => Promise<void>;
@@ -386,6 +406,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const savingRef = useRef(false);
   const scanSeqRef = useRef(0);
   const sessionGenRef = useRef(0);
+  const [unsavedSets, setUnsavedSets] = useState<UnsavedSet[]>([]);
+  const unsavedRef = useRef<UnsavedSet[]>([]);
+  const changeUnsaved = useCallback((change: (sets: UnsavedSet[]) => UnsavedSet[]) => {
+    unsavedRef.current = change(unsavedRef.current);
+    setUnsavedSets(unsavedRef.current);
+  }, []);
   /** Only the newest re-read of the saved sets may write them. */
   const setsRefreshRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -511,13 +537,14 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const loadHistory = useCallback(async () => {
     if (!userRef.current) return;
     const forUser = userRef.current.id;
-    setsRefreshRef.current += 1; // this read is newer than any refresh still on its way
+    const setsSeq = ++setsRefreshRef.current; // this read is newer than any refresh still on its way
     setBusy({ loadingHistory: true });
     const [sessionsRes, scansRes, logsRes] = await Promise.all([api.listSessions(HISTORY_SETS), api.listScans(), api.listLogs()]);
     setBusy({ loadingHistory: false });
     if (userRef.current?.id !== forUser) return; // signed out or switched account meanwhile
 
-    if (sessionsRes.ok) {
+    // A set saved while this was loading has started a newer read of its own.
+    if (sessionsRes.ok && setsRefreshRef.current === setsSeq) {
       setSessions(sessionsRes.data.sessions);
       setStats(sessionsRes.data.stats);
     }
@@ -549,6 +576,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     setTranslation(null);
     setParentsMessage(null);
     setNotice(null);
+    changeUnsaved(() => []);
     setSessions([]);
     setStats(null);
     setScans([]);
@@ -618,7 +646,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     [addSaved]
   );
 
-  const saveSession = useCallback(async (given?: PoseTelemetry): Promise<boolean> => {
+  const saveSession = useCallback(async (given?: PoseTelemetry, opts: { keepOnFailure?: boolean } = {}): Promise<boolean> => {
     if (savingRef.current) return false;
     const currentUser = userRef.current;
     if (!currentUser) {
@@ -648,7 +676,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     const gen = sessionGenRef.current;
     savingRef.current = true;
     setBusy({ saving: true });
-    const res = await api.createSession({
+    const input: api.NewSessionInput = {
+      id: newSetId(),
       exercise: pose.exercise,
       reps: pose.reps,
       avgKneeAngle: usesKnee ? pose.lastRepBottomAngle ?? pose.kneeAngle : null,
@@ -659,13 +688,18 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       // "live" means a real Sarvam result is attached. Reps counted on-device alone do not make it live.
       mode: lastEval?.event.mode ?? "preview",
       prismEvent: lastEval?.event ?? null,
-    });
+    };
+    const res = await api.createSession(input);
     savingRef.current = false;
     setBusy({ saving: false });
 
     if (sessionGenRef.current !== gen || userRef.current?.id !== forUser) return false;
     if (!res.ok) {
       setNotice({ kind: "error", text: `Could not save the session: ${res.error}` });
+      if (opts.keepOnFailure) {
+        changeUnsaved((sets) => [...sets, { input, holdSeconds: pose.holdSeconds }]);
+        if (lastEvalRef.current === lastEval) lastEvalRef.current = null; // it belongs to the kept set
+      }
       return false;
     }
     lastEvalRef.current = null; // this Prism event is now stored; do not attach it to another session
@@ -675,7 +709,35 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       text: res.data.prismEvent ? "Session saved with its Prism form check." : "Session saved.",
     });
     return true;
-  }, [addSaved, setBusy]);
+  }, [addSaved, changeUnsaved, setBusy]);
+
+  const retryUnsavedSets = useCallback(async () => {
+    if (savingRef.current) return;
+    const gen = sessionGenRef.current;
+    const waiting = unsavedRef.current;
+    savingRef.current = true;
+    setBusy({ saving: true });
+    let error: string | null = null;
+    let done = 0;
+    for (const set of waiting) {
+      const res = await api.createSession(set.input);
+      if (sessionGenRef.current !== gen) break;
+      if (!res.ok) {
+        error = res.error;
+        break;
+      }
+      done += 1;
+      changeUnsaved((sets) => sets.filter((s) => s !== set));
+      addSaved([res.data.session]);
+    }
+    savingRef.current = false;
+    setBusy({ saving: false });
+    if (sessionGenRef.current !== gen) return;
+    if (error) setNotice({ kind: "error", text: `Could not save the session: ${error}` });
+    else if (done > 0) setNotice({ kind: "info", text: done === 1 ? "Session saved." : `${done} sets saved.` });
+  }, [addSaved, changeUnsaved, setBusy]);
+
+  const discardUnsavedSets = useCallback(() => changeUnsaved(() => []), [changeUnsaved]);
 
   // --- evaluate form: Prism -> 105B -> Bulbul -------------------------------
 
@@ -1279,6 +1341,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     replayCue,
     stopAutoCue,
     saveSession,
+    unsavedSets,
+    retryUnsavedSets,
+    discardUnsavedSets,
     logManualSets,
     loadHistory,
     clearDocument,

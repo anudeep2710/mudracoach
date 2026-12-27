@@ -8,6 +8,7 @@ import {
   assertWriteAllowed,
   handle,
   HttpError,
+  isUuid,
   parseLimit,
   readJsonBody,
   requireUser,
@@ -55,6 +56,7 @@ function parseProbabilities(value: unknown): Record<string, number> {
 //   prismEvent?: { exercise?, kneeAngle?, backAngle?, injuryRisk (0-1), formScore (0-1), recommendedAction,
 //                  actionProbabilities?, latencyMs?, mode? } }
 //
+// Optional `id` (UUID) makes a retry safe: the same set is never stored twice.
 // A set the user types in: { source: "manual", exercise, reps, sets? (1-10) } -> { session, sessions }.
 // It never carries a form score, an angle or a Prism event, because no camera saw it.
 export async function POST(req: NextRequest) {
@@ -132,7 +134,14 @@ export async function POST(req: NextRequest) {
     }
 
     const repo = getRepository();
+    // A retry of a set whose first answer was lost: it is already saved, so it is returned, not saved again.
+    if (body.id !== undefined && !isUuid(body.id)) throw new HttpError(400, "id must be a UUID.");
+    const id = body.id as string | undefined;
+    const existing = id ? await repo.getWorkoutSession(user.id, id) : null;
+    if (existing) return NextResponse.json({ session: existing, prismEvent: null });
+
     const session = await repo.createWorkoutSession(user.id, {
+      id,
       exercise,
       reps,
       avgKneeAngle: optionalNumber(body.avgKneeAngle, 0, 360, "avgKneeAngle"),
@@ -143,6 +152,8 @@ export async function POST(req: NextRequest) {
       languageCode: asLanguage(body.languageCode, user.preferredLanguage),
       mode: asMode(body.mode),
     });
+
+    if (!session) throw new HttpError(409, "This set is already being saved.");
 
     let prismEvent: PrismEvent | null = null;
     if (prismInput) {

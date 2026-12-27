@@ -73,7 +73,7 @@ export default function NoteActions({ entry, user, sessions, onLog, onUpdateProf
           key={joint}
           type="button"
           disabled={busy}
-          onClick={() => void run(() => onUpdateProfile({ injuryFlags: [...user.injuryFlags, joint] }))}
+          onClick={() => void run(() => onUpdateProfile({ addInjuryFlag: joint }))}
           className="btn btn-secondary btn-sm"
         >
           <Plus />

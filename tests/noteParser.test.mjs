@@ -20,6 +20,11 @@ test("sets", () => {
     ["3x12 squats 3x10 lunges", ["3x12 Squat", "3x10 Lunge"]],
     ["bench press 3x60 kg", []], ["3 x 12 kg", []], ["squats felt good", []], ["Skipped 3x12 squats", []],
     ["Tomorrow 3x12 squats", []], ["0 squats", []], ["99 x 12 squats", []], ["", []],
+    ["Squats 3x12, pushups 3x10", ["3x12 Squat", "3x10 Pushup"]], ["Squats 3x12 pushups 3x10", ["3x12 Squat", "3x10 Pushup"]],
+    ["Pushups 20, squats 30", []], ["20 किलो barbell squat", []], ["30 सेकंड plank", []], ["आज 3x12 squats किए", ["3x12 Squat"]],
+    ["twenty five squats", ["1x25 Squat"]], ["twenty-five squats", ["1x25 Squat"]], ["one hundred and twenty squats", []], ["1,200 squats", []],
+    ["3 sets of 12-15 squats", []], ["3-4 sets of 12 squats", []], ["12 to 15 squats", []], ["15 squats, rest, 15 squats", ["2x15 Squat"]],
+    ["Yesterday I did 3x12 squats", []], ["Tomorrow, 3x12 squats", []], ["goal is 50 pushups", []], ["I should do 20 squats", []], ["कल 3x12 squats", []],
   ]) assert.deepEqual(sets(note), want, note);
 });
 
@@ -35,6 +40,7 @@ test("sore joints", () => {
     ["back pain today", ["Lower Back"]],
     ["kamar mein dard", ["Lower Back"]],
     ["कमर में दर्द है", ["Lower Back"]],
+    ["right and left knee sore", ["Right Knee", "Left Knee"]], ["both knees hurt", ["Right Knee", "Left Knee"]],
     ["no knee pain", []], ["shoulders felt strong", []], ["knee pain is gone", []], ["pain free wrists", []],
     ["came back sore", []], ["upper back sore", []], ["knee didn't hurt", []], ["quads sore", []],
   ]) assert.deepEqual(sore(note).sort(), [...want].sort(), note);

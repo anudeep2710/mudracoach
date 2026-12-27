@@ -147,10 +147,13 @@ export function useAuth(): UseAuthResult {
             setQuotaUnavailable(true);
           }
         });
+      } else if (userIdRef.current === res.data.user.id) {
+        // A newer read overtook this change and may have run before it was stored, so read once more.
+        void refresh();
       }
       return { ok: true, user: res.data.user };
     },
-    []
+    [refresh]
   );
 
   const signUp = useCallback((input: api.SignUpInput) => run(() => api.signUp(input)), [run]);

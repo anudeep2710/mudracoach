@@ -158,12 +158,14 @@ export default function AppShell({
       )
     : null;
 
+  const dismissRef = useRef(onDismissNotice);
+  dismissRef.current = onDismissNotice;
   // A confirmation clears itself after a few seconds; an error stays until it is dismissed.
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
-    const timer = window.setTimeout(onDismissNotice, 6000);
+    const timer = window.setTimeout(() => dismissRef.current(), 6000);
     return () => window.clearTimeout(timer);
-  }, [notice, onDismissNotice]);
+  }, [notice]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-page text-ink lg:flex-row">

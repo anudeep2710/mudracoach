@@ -30,6 +30,8 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // An unsent note is kept in this browser tab, so leaving the screen does not lose it.
   const [noteText, setNoteTextState] = useState(() => readDraft(user.id, "note"));
+  const noteTextRef = useRef(noteText);
+  noteTextRef.current = noteText;
   const setNoteText = (text: string) => {
     setNoteTextState(text);
     writeDraft(user.id, "note", text);
@@ -158,7 +160,8 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
     try {
       const saved = await coach.addNote(noteText);
       // The draft goes even if the screen was left meanwhile, or the saved note would come back as a draft.
-      if (saved) setNoteText("");
+      // Words typed while it was being saved are kept.
+      if (saved && noteTextRef.current === noteText) setNoteText("");
     } finally {
       if (mountedRef.current) setSavingNote(false);
     }
