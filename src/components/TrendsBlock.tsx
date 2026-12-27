@@ -3,9 +3,8 @@
 import React from "react";
 import { TrendingUp } from "lucide-react";
 import Sparkline from "@/components/Sparkline";
+import { formatDay } from "@/lib/format";
 import { direction, type Reading } from "@/lib/trends";
-
-const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 /**
  * Every test that appears in two or more saved reports, with its readings oldest to newest.
@@ -35,7 +34,7 @@ export default function TrendsBlock({ trends }: { trends: Map<string, Reading[]>
           const last = shown[shown.length - 1];
           const before = shown[shown.length - 2];
           const dir = direction(before.value, last.value);
-          const label = `${last.test}: ${shown.map((r) => `${r.valueText} scanned ${shortDate(r.at)}`).join(", ")}`;
+          const label = `${last.test}: ${shown.map((r) => `${r.valueText} scanned ${formatDay(r.at)}`).join(", ")}`;
           return (
             <li key={`${last.test}|${last.unit}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
               <div className="min-w-0 flex-1 basis-40">

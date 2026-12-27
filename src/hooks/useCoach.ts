@@ -230,7 +230,10 @@ export interface UseCoachResult {
   replayCue: () => Promise<void>;
   /** Stops an automatic correction that is being spoken; leaves a requested reply playing. */
   stopAutoCue: () => void;
-  saveSession: () => Promise<boolean>;
+  /** Saves the set just done on camera. `pose` defaults to the latest one tracked. */
+  saveSession: (pose?: PoseTelemetry) => Promise<boolean>;
+  /** Saves sets done away from the camera. No AI call. */
+  logManualSets: (input: { exercise: string; reps: number; sets: number }) => Promise<boolean>;
   loadHistory: () => Promise<void>;
   clearDocument: () => void;
   /** Opens a saved scan again without uploading it. */
@@ -257,6 +260,9 @@ function initialProducts(): ProductStatusMap {
     mayura: { ...IDLE },
   };
 }
+
+/** Enough history for the week, the streak and the daily target even when many sets are logged in a day. */
+const HISTORY_SETS = 200;
 
 const NOT_BUSY: CoachBusy = {
   evaluating: false,
@@ -380,6 +386,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const savingRef = useRef(false);
   const scanSeqRef = useRef(0);
   const sessionGenRef = useRef(0);
+  /** Only the newest re-read of the saved sets may write them. */
+  const setsRefreshRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const localIdRef = useRef(0);
   /** The last Prism evaluation, kept so `saveSession` can persist it with the session. */
@@ -503,8 +511,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const loadHistory = useCallback(async () => {
     if (!userRef.current) return;
     const forUser = userRef.current.id;
+    setsRefreshRef.current += 1; // this read is newer than any refresh still on its way
     setBusy({ loadingHistory: true });
-    const [sessionsRes, scansRes, logsRes] = await Promise.all([api.listSessions(), api.listScans(), api.listLogs()]);
+    const [sessionsRes, scansRes, logsRes] = await Promise.all([api.listSessions(HISTORY_SETS), api.listScans(), api.listLogs()]);
     setBusy({ loadingHistory: false });
     if (userRef.current?.id !== forUser) return; // signed out or switched account meanwhile
 
@@ -574,14 +583,49 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   // --- save session (+ Prism event) ----------------------------------------
 
-  const saveSession = useCallback(async (): Promise<boolean> => {
+  /** Shows new sets everywhere at once, then re-reads the totals from the server. */
+  const addSaved = useCallback((added: WorkoutSession[]) => {
+    const gen = sessionGenRef.current;
+    const seq = ++setsRefreshRef.current;
+    setSessions((prev) => [...added, ...prev]);
+    setStats((prev) =>
+      prev && {
+        ...prev,
+        totalReps: prev.totalReps + added.reduce((sum, s) => sum + s.reps, 0),
+        totalSessions: prev.totalSessions + added.length,
+      }
+    );
+    void api.listSessions(HISTORY_SETS).then((refreshed) => {
+      if (!refreshed.ok || sessionGenRef.current !== gen || setsRefreshRef.current !== seq) return;
+      setSessions(refreshed.data.sessions);
+      setStats(refreshed.data.stats);
+    });
+  }, []);
+
+  const logManualSets = useCallback(
+    async (input: { exercise: string; reps: number; sets: number }): Promise<boolean> => {
+      const gen = sessionGenRef.current;
+      const res = await api.createManualSets(input);
+      if (sessionGenRef.current !== gen) return false;
+      if (!res.ok) {
+        setNotice({ kind: "error", text: `Could not log the set: ${res.error}` });
+        return false;
+      }
+      addSaved(res.data.sessions);
+      setNotice({ kind: "info", text: input.sets === 1 ? "Set logged." : `${input.sets} sets logged.` });
+      return true;
+    },
+    [addSaved]
+  );
+
+  const saveSession = useCallback(async (given?: PoseTelemetry): Promise<boolean> => {
     if (savingRef.current) return false;
     const currentUser = userRef.current;
     if (!currentUser) {
       setNotice({ kind: "info", text: "Sign in to save your workout." });
       return false;
     }
-    const pose = poseRef.current;
+    const pose = given ?? poseRef.current;
     if (!pose || pose.source !== "live") {
       setNotice({
         kind: "info",
@@ -625,20 +669,13 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       return false;
     }
     lastEvalRef.current = null; // this Prism event is now stored; do not attach it to another session
-    setSessions((prev) => [res.data.session, ...prev]);
+    addSaved([res.data.session]);
     setNotice({
       kind: "info",
       text: res.data.prismEvent ? "Session saved with its Prism form check." : "Session saved.",
     });
-    // Refresh aggregate stats in the background so the rep counter resets immediately.
-    void api.listSessions().then((refreshed) => {
-      if (refreshed.ok && sessionGenRef.current === gen && userRef.current?.id === forUser) {
-        setSessions(refreshed.data.sessions);
-        setStats(refreshed.data.stats);
-      }
-    });
     return true;
-  }, [setBusy]);
+  }, [addSaved, setBusy]);
 
   // --- evaluate form: Prism -> 105B -> Bulbul -------------------------------
 
@@ -1110,7 +1147,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       source: "upload",
       jobId: null,
       mode: scan.mode,
-      reason: null,
+      reason: scan.textUnreadable ? "The text of this scan is saved but cannot be read right now." : null,
       docType: scan.docType,
       detectedLabReport:
         scan.docType === "blood_report" || Boolean(insights) || (scan.docType !== "food_label" && looksLikeLabReport(scan.extractedText)),
@@ -1242,6 +1279,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     replayCue,
     stopAutoCue,
     saveSession,
+    logManualSets,
     loadHistory,
     clearDocument,
     openScan,

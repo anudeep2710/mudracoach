@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
+import { clearDrafts } from "@/lib/drafts";
 import type { ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
 
 export type AuthActionResult = { ok: true; user: UserProfile } | { ok: false; error: string };
@@ -23,7 +24,8 @@ export interface UseAuthResult {
   sessionExpired: boolean;
   signUp: (input: api.SignUpInput) => Promise<AuthActionResult>;
   signIn: (input: api.SignInInput) => Promise<AuthActionResult>;
-  signOut: () => Promise<void>;
+  /** True when the account was signed out. */
+  signOut: () => Promise<boolean>;
   updateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
   /** Re-reads the session and quota from the server. */
   refresh: () => Promise<void>;
@@ -160,7 +162,8 @@ export function useAuth(): UseAuthResult {
     setBusy(true);
     setError(null);
     const res = await api.signOut();
-    if (!mountedRef.current) return;
+    if (res.ok) clearDrafts();
+    if (!mountedRef.current) return res.ok;
     setBusy(false);
     setLoading(false);
     if (res.ok) {
@@ -173,6 +176,7 @@ export function useAuth(): UseAuthResult {
       // The cookie may still be set, so the user is not shown as signed out when they might not be.
       setError(`Could not sign out: ${res.error}`);
     }
+    return res.ok;
   }, []);
 
   const clearError = useCallback(() => {

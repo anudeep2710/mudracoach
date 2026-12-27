@@ -6,17 +6,22 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, RefreshCw, ShieldAlert } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import * as api from "@/lib/api";
-import { formatWhen } from "@/lib/format";
-import type { UserProfile } from "@/lib/types";
+import { clearDrafts } from "@/lib/drafts";
+import { formatTime, formatWhen, IST, sentenceCase } from "@/lib/format";
+import type { AuditLog, UserProfile } from "@/lib/types";
 
 interface AdminDiagnosticsPayload {
   adminEmail: string;
+  /** When the password confirmation runs out. */
+  stepUpUntil: string;
+  auditLogs: AuditLog[];
   health: {
     storage: "neon" | "memory";
     connected: boolean;
     tablesReady: boolean;
     missingTables: string[];
     sarvamConfigured: boolean;
+    encryptionConfigured: boolean;
   };
   quotaConfig: {
     userDailyLimit: number;
@@ -42,6 +47,70 @@ interface AdminDiagnosticsPayload {
   };
 }
 
+const EVENT_LABELS: Record<string, string> = {
+  signup: "Account created",
+  signin_failed: "Sign-in failed",
+  session_revoked: "Device signed out",
+  scan_deleted: "Scan deleted",
+  admin_stepup_ok: "Admin password confirmed",
+  admin_stepup_failed: "Admin password wrong",
+  admin_probe: "Live check run",
+};
+
+/** Asks for the admin's password again. Good for 15 minutes on this device. */
+function ConfirmPassword({ email, onConfirmed }: { email: string; onConfirmed: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await api.confirmAdmin(password);
+    setBusy(false);
+    setPassword("");
+    if (res.ok) onConfirmed();
+    else setError(res.error);
+  };
+
+  return (
+    <form onSubmit={submit} className="card max-w-md space-y-4 p-6">
+      <div>
+        <h2 className="section-title">Confirm your password</h2>
+        <p className="mt-1 text-[13px] text-ink-2">
+          Account data and live checks open for 15 minutes on this device.
+        </p>
+      </div>
+      <input type="email" name="username" autoComplete="username" value={email} readOnly className="hidden" tabIndex={-1} aria-hidden="true" />
+      <div className="space-y-1">
+        <label htmlFor="admin-password" className="label">
+          Password
+        </label>
+        <input
+          id="admin-password"
+          type="password"
+          autoComplete="current-password"
+          autoFocus
+          required
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="field"
+        />
+      </div>
+      {error && (
+        <p role="alert" className="text-[13px] text-bad">
+          {error}
+        </p>
+      )}
+      <button type="submit" disabled={busy || !password} className="btn btn-primary btn-lg">
+        {busy ? "Checking" : "Confirm"}
+      </button>
+    </form>
+  );
+}
+
 interface ProbeState {
   product: string;
   mode: "running" | "live" | "preview" | "failed";
@@ -55,6 +124,7 @@ export default function AdminDiagnosticsPage() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<AdminDiagnosticsPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsPassword, setNeedsPassword] = useState(false);
   const router = useRouter();
 
   // Live probe state
@@ -80,11 +150,13 @@ export default function AdminDiagnosticsPage() {
 
       const res = await fetch("/api/admin/diagnostics", { credentials: "same-origin", cache: "no-store" });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        setError(body?.error || "Could not load diagnostics.");
+        const body = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
         setData(null);
+        if (body?.code === "stepup_required") setNeedsPassword(true);
+        else setError(body?.error || "Could not load diagnostics.");
         return;
       }
+      setNeedsPassword(false);
       setData((await res.json()) as AdminDiagnosticsPayload);
     } catch {
       setError("Could not reach the diagnostics endpoint.");
@@ -104,7 +176,12 @@ export default function AdminDiagnosticsPage() {
   }, [signedOut, router]);
 
   const handleSignOut = async () => {
-    await api.signOut();
+    const res = await api.signOut();
+    if (!res.ok) {
+      setError(`Could not sign out: ${res.error}`);
+      return;
+    }
+    clearDrafts();
     router.replace("/");
   };
 
@@ -116,13 +193,23 @@ export default function AdminDiagnosticsPage() {
       tts: "Bulbul TTS",
     } as const;
     const product = labels[which];
-    const nowTime = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const nowTime = () => formatTime(new Date(), IST);
     const put = (entry: ProbeState) =>
       setProbes((prev) => [entry, ...prev.filter((p) => p.product !== product)]);
 
     setProbing(which);
     put({ product, mode: "running", latencyMs: null, detail: "Running live check…", ranAt: nowTime() });
     try {
+      // The server checks the password confirmation and records the check before anything runs.
+      const allowed = await api.startProbe(which);
+      if (!allowed.ok) {
+        put({ product, mode: "failed", latencyMs: null, detail: allowed.error, ranAt: nowTime() });
+        if (allowed.code === "stepup_required") {
+          setData(null);
+          setNeedsPassword(true);
+        }
+        return;
+      }
       if (which === "prism") {
         const r = await api.sarvamPrism({ exercise: "Squat", kneeAngle: 88, backAngle: 61, userNote: "Admin check" });
         if (r.ok) {
@@ -281,7 +368,8 @@ export default function AdminDiagnosticsPage() {
         <div>
           <h1 className="page-title">System health and AI usage</h1>
           <p className="page-sub wrap-anywhere">
-            Visible only to {data?.adminEmail || user.email} · IST date {data?.usage.dateIst ?? "—"} (resets at 00:00 IST)
+            Visible only to {data?.adminEmail || user.email}
+            {data && ` · IST date ${data.usage.dateIst} (resets at 00:00 IST) · Open until ${formatTime(data.stepUpUntil, IST)} IST`}
           </p>
         </div>
 
@@ -290,6 +378,8 @@ export default function AdminDiagnosticsPage() {
             {error}
           </div>
         )}
+
+        {needsPassword && !data && <ConfirmPassword email={user.email ?? ""} onConfirmed={() => void loadDiagnostics()} />}
 
         {data && (
           <>
@@ -336,6 +426,10 @@ export default function AdminDiagnosticsPage() {
                   <div className="flex items-baseline justify-between py-2">
                     <dt className="text-ink-2">Sarvam API key</dt>
                     <dd className="text-ink">{data.health.sarvamConfigured ? "Configured" : "Not configured"}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between py-2">
+                    <dt className="text-ink-2">Encryption of scans and physio notes</dt>
+                    <dd className="text-ink">{data.health.encryptionConfigured ? "On" : "Off, no key set"}</dd>
                   </div>
                   <div className="flex items-baseline justify-between py-2">
                     <dt className="text-ink-2">Burst limit (per user)</dt>
@@ -438,12 +532,47 @@ export default function AdminDiagnosticsPage() {
                         <td className="figure py-2.5 pr-4 text-right text-ink">
                           {u.isAdmin ? u.callsLifetime : `${u.callsLifetime} / ${data.quotaConfig.userLifetimeLimit}`}
                         </td>
-                        <td className="meta py-2.5 text-right">{formatWhen(u.createdAt)}</td>
+                        <td className="meta py-2.5 text-right">{formatWhen(u.createdAt, IST)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            </section>
+
+            <section className="card p-5">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="section-title">Recent security events</h2>
+                <span className="meta">Times in IST · kept 90 days</span>
+              </div>
+              {data.auditLogs.length === 0 ? (
+                <p className="mt-2 text-[13px] text-ink-3">No events yet.</p>
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table aria-label="Recent security events" className="w-full text-left text-[13px]">
+                    <thead className="border-b border-line text-ink-2">
+                      <tr>
+                        <th scope="col" className="py-2 pr-4 font-medium">When</th>
+                        <th scope="col" className="py-2 pr-4 font-medium">Event</th>
+                        <th scope="col" className="py-2 pr-4 font-medium">Account</th>
+                        <th scope="col" className="py-2 pr-4 font-medium">Address</th>
+                        <th scope="col" className="py-2 font-medium">Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {data.auditLogs.map((a) => (
+                        <tr key={a.id}>
+                          <td className="meta whitespace-nowrap py-2.5 pr-4">{formatWhen(a.createdAt, IST)}</td>
+                          <td className="whitespace-nowrap py-2.5 pr-4 text-ink">{EVENT_LABELS[a.eventType] ?? sentenceCase(a.eventType.replace(/_/g, " "))}</td>
+                          <td className="py-2.5 pr-4 text-ink-2">{a.actor ?? "—"}</td>
+                          <td className="meta whitespace-nowrap py-2.5 pr-4">{a.ipHint ?? "—"}</td>
+                          <td className="py-2.5 text-ink-2">{a.detail ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           </>
         )}

@@ -2,14 +2,22 @@
 
 import React, { useEffect, useState } from "react";
 import { Check, LogOut } from "lucide-react";
+import ActiveSessions from "@/components/ActiveSessions";
+import AthleteSnapshot from "@/components/AthleteSnapshot";
 import { DIET_OPTIONS, GOAL_OPTIONS, INJURY_OPTIONS, SETTING_OPTIONS, TONE_OPTIONS } from "@/components/AuthGate";
 import type { AuthActionResult } from "@/hooks/useAuth";
+import type { UseCoachResult } from "@/hooks/useCoach";
+import { suggestedTarget } from "@/lib/dailyTarget";
+import { readPhysioDraft, writePhysioDraft } from "@/lib/drafts";
 import { initialsOf, langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
-import type { ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
+import type { DocumentScan, ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
 
 interface ProfileWorkspaceProps {
   user: UserProfile;
+  coach: UseCoachResult;
+  /** Opens a saved scan on the Scan tab. */
+  onOpenScan: (scan: DocumentScan) => void;
   quota: UserQuota | null;
   quotaUnavailable?: boolean;
   busy: boolean;
@@ -19,6 +27,8 @@ interface ProfileWorkspaceProps {
 
 export default function ProfileWorkspace({
   user,
+  coach,
+  onOpenScan,
   quota,
   quotaUnavailable = false,
   busy,
@@ -36,7 +46,42 @@ export default function ProfileWorkspace({
   const [heightCm, setHeightCm] = useState<string>(user.heightCm !== null ? String(user.heightCm) : "");
   const [weightKg, setWeightKg] = useState<string>(user.weightKg !== null ? String(user.weightKg) : "");
   const [injuryFlags, setInjuryFlags] = useState<string[]>(user.injuryFlags);
+  const [targetSets, setTargetSets] = useState(user.dailyTargetSets !== null ? String(user.dailyTargetSets) : "");
+  const [targetReps, setTargetReps] = useState(user.dailyTargetReps !== null ? String(user.dailyTargetReps) : "");
+  // Optional details stay folded away until they hold something.
+  const [bodyOpen, setBodyOpen] = useState(user.age !== null || user.heightCm !== null || user.weightKg !== null);
+  const [targetOpen, setTargetOpen] = useState(user.dailyTargetSets !== null || user.dailyTargetReps !== null);
+
+  // The physio note keeps an unsaved edit in this tab. `noteBase` is the saved note the edit started from.
+  const [noteBase, setNoteBase] = useState(user.activePhysioNote);
   const [activePhysioNote, setActivePhysioNote] = useState(user.activePhysioNote);
+  const [noteRestored, setNoteRestored] = useState(false);
+  const noteEdited = activePhysioNote !== noteBase;
+  const noteMovedOn = noteEdited && user.activePhysioNote !== noteBase;
+  useEffect(() => {
+    const draft = readPhysioDraft(user.id, user.activePhysioNote);
+    if (draft === null) return;
+    setActivePhysioNote(draft);
+    setNoteRestored(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the screen opens
+  }, []);
+  // A note saved elsewhere is followed only while nothing is being typed here.
+  useEffect(() => {
+    if (noteEdited || user.activePhysioNote === noteBase) return;
+    setNoteBase(user.activePhysioNote);
+    setActivePhysioNote(user.activePhysioNote);
+  }, [noteEdited, noteBase, user.activePhysioNote]);
+  const editNote = (text: string) => {
+    setActivePhysioNote(text);
+    writePhysioDraft(user.id, noteBase, text);
+  };
+  const resetNote = (saved: string) => {
+    setNoteBase(saved);
+    setActivePhysioNote(saved);
+    setNoteRestored(false);
+    writePhysioDraft(user.id, saved, saved);
+  };
+  const suggested = suggestedTarget(experienceLevel, fitnessGoal);
   const [savedToast, setSavedToast] = useState(false);
 
   // The language can also be changed from the menu while this form is open. Follow it, or Save would undo it.
@@ -51,6 +96,7 @@ export default function ProfileWorkspace({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavedToast(false);
+    const sentNote = noteEdited ? activePhysioNote : null;
     const toInt = (val: string) => {
       const n = Number(val);
       return val.trim() && Number.isFinite(n) ? Math.round(n) : null;
@@ -68,12 +114,16 @@ export default function ProfileWorkspace({
       heightCm: toInt(heightCm),
       weightKg: toInt(weightKg),
       injuryFlags,
-      activePhysioNote,
+      dailyTargetSets: toInt(targetSets),
+      dailyTargetReps: toInt(targetReps),
+      // Sent only when it was changed here, so saving the rest of the form can never overwrite the note.
+      ...(sentNote !== null ? { activePhysioNote: sentNote } : {}),
       onboardingComplete: true,
     });
     if (res.ok) {
       // A blank name is not saved, so show the name that was kept.
       setFullName((name) => name.trim() || user.fullName);
+      if (sentNote !== null) resetNote(res.user.activePhysioNote);
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 3000);
     }
@@ -111,6 +161,8 @@ export default function ProfileWorkspace({
           Sign out
         </button>
       </div>
+
+      <AthleteSnapshot user={user} sessions={coach.sessions} stats={coach.stats} scans={coach.scans} onOpenScan={onOpenScan} />
 
       {quota && aiCallsLeft !== null ? (
         <section className="card p-5">
@@ -158,10 +210,7 @@ export default function ProfileWorkspace({
         {/* Left: who you are and how you train */}
         <div className="space-y-6 lg:col-span-7">
           <section className="card space-y-4 p-5">
-            <div>
-              <h2 className="section-title">About you</h2>
-              <p className="text-[13px] text-ink-2">Age, height and weight are optional.</p>
-            </div>
+            <h2 className="section-title">About you</h2>
             <div className="space-y-1">
               <label className="label" htmlFor="prof-name">
                 Display name
@@ -174,7 +223,9 @@ export default function ProfileWorkspace({
                 className="field"
               />
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <details open={bodyOpen} onToggle={(e) => setBodyOpen(e.currentTarget.open)}>
+              <summary className="cursor-pointer py-1 text-sm font-medium text-ink">Age, height and weight (optional)</summary>
+              <div className="mt-3 grid grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="label" htmlFor="prof-age">
                   Age
@@ -217,7 +268,8 @@ export default function ProfileWorkspace({
                   className="field figure font-normal"
                 />
               </div>
-            </div>
+              </div>
+            </details>
           </section>
 
           <section className="card space-y-4 p-5">
@@ -285,6 +337,42 @@ export default function ProfileWorkspace({
                 </div>
               </div>
             </div>
+            <details open={targetOpen} onToggle={(e) => setTargetOpen(e.currentTarget.open)}>
+              <summary className="cursor-pointer py-1 text-sm font-medium text-ink">Set your own daily target (optional)</summary>
+              <p className="mt-1 text-[13px] text-ink-2">
+                Leave these empty to follow your level and goal: {suggested.sets} sets and {suggested.reps} reps a day.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="label" htmlFor="prof-target-sets">
+                    Sets a day
+                  </label>
+                  <input
+                    id="prof-target-sets"
+                    type="number"
+                    inputMode="numeric"
+                    value={targetSets}
+                    onChange={(e) => setTargetSets(e.target.value)}
+                    placeholder={String(suggested.sets)}
+                    className="field figure font-normal"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="label" htmlFor="prof-target-reps">
+                    Reps a day
+                  </label>
+                  <input
+                    id="prof-target-reps"
+                    type="number"
+                    inputMode="numeric"
+                    value={targetReps}
+                    onChange={(e) => setTargetReps(e.target.value)}
+                    placeholder={String(suggested.reps)}
+                    className="field figure font-normal"
+                  />
+                </div>
+              </div>
+            </details>
           </section>
         </div>
 
@@ -357,9 +445,24 @@ export default function ProfileWorkspace({
                 id="prof-physio"
                 rows={4}
                 value={activePhysioNote}
-                onChange={(e) => setActivePhysioNote(e.target.value)}
+                onChange={(e) => editNote(e.target.value)}
+                aria-describedby="prof-physio-state"
                 className="field"
               />
+              <div id="prof-physio-state" className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-2">
+                {noteMovedOn ? (
+                  <span>The saved note was changed elsewhere. Saving will replace it with this text.</span>
+                ) : noteRestored && noteEdited ? (
+                  <span>Your unsaved changes were kept.</span>
+                ) : user.physioNoteUnreadable && !noteEdited ? (
+                  <span>A note is saved but cannot be read right now. It is kept unless you write a new one.</span>
+                ) : null}
+                {noteEdited && (noteMovedOn || noteRestored) && (
+                  <button type="button" onClick={() => resetNote(user.activePhysioNote)} className="btn btn-ghost btn-sm">
+                    Use the saved note
+                  </button>
+                )}
+              </div>
             </div>
           </section>
         </div>
@@ -376,6 +479,8 @@ export default function ProfileWorkspace({
           )}
         </div>
       </form>
+
+      <ActiveSessions />
     </div>
   );
 }

@@ -2,7 +2,8 @@
 
 import React, { useMemo } from "react";
 import { FileText } from "lucide-react";
-import { insightsFromRecord, outOfRange } from "@/lib/labInsights";
+import { formatDate } from "@/lib/format";
+import { latestReport } from "@/lib/latestReport";
 import type { DocumentScan, WorkoutSession } from "@/lib/types";
 import WeekCard from "@/components/WeekCard";
 
@@ -19,14 +20,7 @@ interface TodayPanelProps {
  */
 export default function TodayPanel({ sessions, scans, onOpenScan }: TodayPanelProps) {
   // The newest saved lab report and its out-of-range results.
-  const report = useMemo(() => {
-    for (const scan of scans) {
-      const insights = scan.insights ?? insightsFromRecord(scan.redFlags, scan.guidance);
-      if (!insights) continue;
-      return { scan, flagged: outOfRange(insights.results) };
-    }
-    return null;
-  }, [scans]);
+  const report = useMemo(() => latestReport(scans), [scans]);
 
   return (
     <section aria-label="Today" className="grid gap-4 md:grid-cols-2">
@@ -61,7 +55,7 @@ export default function TodayPanel({ sessions, scans, onOpenScan }: TodayPanelPr
             <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-2">
               <span className="min-w-0 truncate">
                 {report.flagged.length > 3 && `+${report.flagged.length - 3} more · `}
-                {new Date(report.scan.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                {formatDate(report.scan.createdAt)}
               </span>
               <button type="button" onClick={() => onOpenScan(report.scan)} className="btn btn-secondary btn-sm">
                 Open report

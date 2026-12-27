@@ -8,6 +8,7 @@ import TrendsBlock from "@/components/TrendsBlock";
 import { buildTrends, earlierReadings } from "@/lib/trends";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import * as api from "@/lib/api";
+import { formatDate } from "@/lib/format";
 import { getLanguageByCode, type IndianLanguage } from "@/lib/languages";
 import type { ProfilePatch, UserProfile, UserQuota } from "@/lib/types";
 
@@ -66,6 +67,8 @@ export default function ChartWorkspace({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
 
   // A picked file waits here until the user has checked it and pressed Submit. Nothing is sent before that.
   const [picked, setPicked] = useState<{ file: File; url: string } | null>(null);
@@ -109,6 +112,15 @@ export default function ChartWorkspace({
     }
   };
 
+  const shownScans = useMemo(() => {
+    const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return coach.scans.filter((scan) => {
+      if (typeFilter !== "all" && scan.docType !== typeFilter) return false;
+      const text = `${scan.title} ${scan.redFlags.join(" ")} ${scan.extractedText}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }, [coach.scans, search, typeFilter]);
+
   const doc = coach.document;
   // The same test across the saved reports, so an open result can be shown against earlier ones.
   const trends = useMemo(() => buildTrends(coach.scans), [coach.scans]);
@@ -138,7 +150,6 @@ export default function ChartWorkspace({
     }
   };
 
-  const savedOn = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const reportTop = useRef<HTMLDivElement>(null);
   const openSaved = (scan: (typeof coach.scans)[number]) => {
     setConfirmation(null);
@@ -152,7 +163,7 @@ export default function ChartWorkspace({
   const docState = !doc
     ? null
     : doc.savedAt
-    ? { tone: "ok", label: `Saved scan · ${savedOn(doc.savedAt)}` }
+    ? { tone: "ok", label: `Saved scan · ${formatDate(doc.savedAt)}` }
     : doc.parsed
     ? { tone: "ok", label: "Read just now" }
     : { tone: undefined, label: "Not read yet" };
@@ -360,10 +371,12 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 </section>
               )}
 
-              {!doc.extractedText && doc.reason ? (
+              {!doc.extractedText && doc.reason && !doc.insights ? (
                 <p className="well px-4 py-3 text-[13px] text-ink-2">{doc.reason}</p>
               ) : (
                 <>
+                  {!doc.extractedText && doc.reason && <p className="well px-4 py-3 text-[13px] text-ink-2">{doc.reason}</p>}
+
                   {doc.redFlags.length > 0 && (
                     <div className="space-y-2">
                       <h3 className="label">Things to be careful with</h3>
@@ -447,10 +460,31 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
           <section className="card p-5">
             <div className="flex items-baseline justify-between">
               <h2 className="section-title">Saved scans</h2>
-              <span className="meta">{coach.scans.length}</span>
+              <span className="meta">
+                {shownScans.length === coach.scans.length ? coach.scans.length : `${shownScans.length} of ${coach.scans.length}`}
+              </span>
             </div>
             {coach.scans.length > 0 && (
               <p className="mt-1 text-[13px] text-ink-2">Open a scan to see its results again. Nothing is uploaded or read again.</p>
+            )}
+            {coach.scans.length > 0 && (
+              <div className="mt-3 space-y-3">
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search saved scans"
+                  aria-label="Search saved scans"
+                  className="field"
+                />
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Type of scan">
+                  {[{ value: "all", label: "All" }, ...DOC_TYPES].map((t) => (
+                    <button key={t.value} type="button" aria-pressed={typeFilter === t.value} onClick={() => setTypeFilter(t.value)} className="chip">
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
             {deleteError && (
               <p role="alert" className="mt-2 text-[13px] text-bad">
@@ -459,9 +493,11 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
             )}
             {coach.scans.length === 0 ? (
               <p className="mt-2 text-[13px] text-ink-3">No saved scans yet</p>
+            ) : shownScans.length === 0 ? (
+              <p className="mt-3 text-[13px] text-ink-3">No saved scan matches. Try another word or type.</p>
             ) : (
               <div className="mt-2 divide-y divide-line">
-                {coach.scans.map((scan) => {
+                {shownScans.map((scan) => {
                   const isOpen = doc?.scanId === scan.id;
                   return (
                   <div key={scan.id} className="flex items-center justify-between gap-3 py-3">
@@ -479,7 +515,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                           {DOC_TYPES.find((t) => t.value === scan.docType)?.label ?? "Document"}
                           {scan.mode !== "live" && " · Preview"}
                           {" · "}
-                          {savedOn(scan.createdAt)}
+                          {formatDate(scan.createdAt)}
                           {scan.redFlags.length > 0 &&
                             ` · ${scan.redFlags.length} ${scan.insights || scan.docType === "blood_report" ? "outside range" : "flagged"}`}
                         </span>

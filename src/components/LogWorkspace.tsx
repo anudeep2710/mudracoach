@@ -1,26 +1,42 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import DailyTargetBar from "@/components/DailyTargetBar";
+import LogSetForm from "@/components/LogSetForm";
+import NoteActions from "@/components/NoteActions";
 import { Mic, Square, Trash2, TrendingUp } from "lucide-react";
 import WeekCard from "@/components/WeekCard";
 import { MAX_NOTE_CHARS, type UseCoachResult } from "@/hooks/useCoach";
+import type { AuthActionResult } from "@/hooks/useAuth";
 import * as api from "@/lib/api";
-import { formatWhen } from "@/lib/format";
+import { readDraft, writeDraft } from "@/lib/drafts";
+import { formatWhen, sentenceCase } from "@/lib/format";
 import { formTrendLine, formTrends } from "@/lib/formTrend";
 import { getLanguageByCode, type IndianLanguage } from "@/lib/languages";
+import type { ProfilePatch, UserProfile } from "@/lib/types";
 
 interface LogWorkspaceProps {
+  user: UserProfile;
   language: IndianLanguage;
   coach: UseCoachResult;
+  onUpdateProfile: (patch: ProfilePatch) => Promise<AuthActionResult>;
 }
 
-export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
+export default function LogWorkspace({ user, language, coach, onUpdateProfile }: LogWorkspaceProps) {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ kind: "log" | "session"; id: string } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [noteText, setNoteText] = useState("");
+  // An unsent note is kept in this browser tab, so leaving the screen does not lose it.
+  const [noteText, setNoteTextState] = useState(() => readDraft(user.id, "note"));
+  const setNoteText = (text: string) => {
+    setNoteTextState(text);
+    writeDraft(user.id, "note", text);
+  };
+  const [search, setSearch] = useState("");
+  const [noteFilter, setNoteFilter] = useState<"all" | "typed" | "spoken">("all");
+  const [moveFilter, setMoveFilter] = useState("all");
   const [savingNote, setSavingNote] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -141,7 +157,8 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
     setSavingNote(true);
     try {
       const saved = await coach.addNote(noteText);
-      if (saved && mountedRef.current) setNoteText("");
+      // The draft goes even if the screen was left meanwhile, or the saved note would come back as a draft.
+      if (saved) setNoteText("");
     } finally {
       if (mountedRef.current) setSavingNote(false);
     }
@@ -149,6 +166,19 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
 
   // How each movement's form score has moved over its last few saved sets.
   const trends = useMemo(() => formTrends(coach.sessions), [coach.sessions]);
+
+  const movements = useMemo(() => [...new Set(coach.sessions.map((s) => s.exercise))], [coach.sessions]);
+  // Deleting the last set of a movement removes its chip, so fall back to all of them.
+  const movement = movements.includes(moveFilter) ? moveFilter : "all";
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hasWords = (text: string) => words.every((word) => text.toLowerCase().includes(word));
+  const shownNotes = coach.logs.filter(
+    (l) => (noteFilter === "all" || l.typed === (noteFilter === "typed")) && hasWords(`${l.cleanText} ${formatWhen(l.createdAt)}`)
+  );
+  const shownSets = coach.sessions.filter(
+    (s) => (movement === "all" || s.exercise === movement) && hasWords(`${s.exercise} ${s.reps} reps ${formatWhen(s.createdAt)}`)
+  );
+  const countOf = (shown: number, all: number) => (shown === all ? String(all) : `${shown} of ${all}`);
 
   const totalReps = coach.stats?.totalReps ?? 0;
   const totalSessions = coach.stats?.totalSessions ?? coach.sessions.length;
@@ -172,6 +202,8 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
       {/* This week first: what the user did since Monday, from their saved sets. */}
       <WeekCard sessions={coach.sessions} />
 
+      <DailyTargetBar user={user} sessions={coach.sessions} />
+
       {/* Stat cards are numbers: a label and a figure */}
       <dl className="grid grid-cols-3 gap-3">
         {stats.map((s) => (
@@ -181,6 +213,8 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
           </div>
         ))}
       </dl>
+
+      <LogSetForm onLog={coach.logManualSets} />
 
       <section className="card space-y-3 p-5">
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
@@ -232,32 +266,54 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
             {savingNote ? "Saving note" : "Save note"}
           </button>
         </form>
-        {deleteError && (
-          <p role="alert" className="text-[13px] text-bad">
-            {deleteError}
-          </p>
-        )}
       </section>
+
+      {coach.logs.length + coach.sessions.length > 0 && (
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search notes and sets"
+          aria-label="Search notes and sets"
+          className="field"
+        />
+      )}
+      {deleteError && (
+        <p role="alert" className="text-[13px] text-bad">
+          {deleteError}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <section className="card p-5 lg:col-span-7">
           <div className="flex items-baseline justify-between">
             <h2 className="section-title">Notes</h2>
-            <span className="meta">{coach.logs.length}</span>
+            <span className="meta">{countOf(shownNotes.length, coach.logs.length)}</span>
           </div>
+          {coach.logs.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Type of note">
+              {(["all", "typed", "spoken"] as const).map((kind) => (
+                <button key={kind} type="button" aria-pressed={noteFilter === kind} onClick={() => setNoteFilter(kind)} className="chip">
+                  {sentenceCase(kind)}
+                </button>
+              ))}
+            </div>
+          )}
           {coach.logs.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-3">
               No notes yet. Record or type one above to log sets, soreness or recovery meals.
             </p>
           ) : (
             <div className="mt-2 divide-y divide-line">
-              {coach.logs.map((entry) => (
+              {shownNotes.length === 0 && <p className="py-3 text-[13px] text-ink-3">No note matches.</p>}
+              {shownNotes.map((entry) => (
                 <div key={entry.id} className="flex items-start justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="native text-sm text-ink">{entry.cleanText}</p>
                     <div className="meta mt-1">
                       {formatWhen(entry.createdAt)} · {entry.typed ? "Typed" : getLanguageByCode(entry.languageCode).name}
                     </div>
+                    <NoteActions entry={entry} user={user} sessions={coach.sessions} onLog={coach.logManualSets} onUpdateProfile={onUpdateProfile} />
                   </div>
                   {entry.saved && (
                     confirmDelete?.kind === "log" && confirmDelete.id === entry.id ? (
@@ -300,11 +356,20 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
         <section className="card p-5 lg:col-span-5">
           <div className="flex items-baseline justify-between">
             <h2 className="section-title">Logged sets</h2>
-            <span className="meta">{coach.sessions.length}</span>
+            <span className="meta">{countOf(shownSets.length, coach.sessions.length)}</span>
           </div>
+          {movements.length > 1 && (
+            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Movement">
+              {["all", ...movements].map((name) => (
+                <button key={name} type="button" aria-pressed={movement === name} onClick={() => setMoveFilter(name)} className="chip">
+                  {sentenceCase(name)}
+                </button>
+              ))}
+            </div>
+          )}
           {coach.sessions.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-3">
-              Open Spotter, start the camera, then tap Save set to track it here.
+              Save a set in Spotter, or use Log a set above for one done away from the camera.
             </p>
           ) : (
             <div className="mt-2 divide-y divide-line">
@@ -318,7 +383,8 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
                   ))}
                 </ul>
               )}
-              {coach.sessions.map((s) => (
+              {shownSets.length === 0 && <p className="py-3 text-[13px] text-ink-3">No set matches.</p>}
+              {shownSets.map((s) => (
                 <div key={s.id} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-3">
@@ -327,6 +393,7 @@ export default function LogWorkspace({ language, coach }: LogWorkspaceProps) {
                     </div>
                     {/* Wraps instead of cutting off, so the date is never lost on a narrow screen. */}
                     <div className="meta mt-1">
+                      {s.source === "manual" ? "Logged by hand · " : ""}
                       {s.formScore !== null ? `Form ${Math.round(s.formScore)}% · ` : ""}
                       {s.avgKneeAngle !== null ? `Knee ${Math.round(s.avgKneeAngle)}° · ` : ""}
                       {s.avgBackAngle !== null ? `Back ${Math.round(s.avgBackAngle)}° · ` : ""}

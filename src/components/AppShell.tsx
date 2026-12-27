@@ -2,17 +2,24 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, BookOpen, Check, FileText, Gauge, Languages, UserRound, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Activity, BookOpen, Check, FileText, Gauge, Languages, Search, UserRound, X } from "lucide-react";
+import CommandPalette, { type PaletteCommand } from "@/components/CommandPalette";
 import { Wordmark } from "@/components/Mark";
-import { initialsOf, langTag } from "@/lib/format";
+import type { AppTab } from "@/lib/deepLink";
+import { initialsOf, langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES, type IndianLanguage } from "@/lib/languages";
+import { EXERCISES, type ExerciseName } from "@/lib/pose/rules";
 import type { UserProfile, UserQuota } from "@/lib/types";
-
-export type AppTab = "spotter" | "chart" | "log" | "profile";
 
 interface AppShellProps {
   activeTab: AppTab;
   onTabChange: (tab: AppTab) => void;
+  exercise: ExerciseName;
+  /** Opens Spotter on this movement. */
+  onOpenExercise: (exercise: ExerciseName) => void;
+  repSound: boolean;
+  onToggleRepSound: () => void;
   language: IndianLanguage;
   onLanguageChange: (code: string) => void;
   user: UserProfile;
@@ -77,6 +84,10 @@ const NOTICE_TONE = { error: "bad", preview: "warn", info: "ok" } as const;
 export default function AppShell({
   activeTab,
   onTabChange,
+  exercise,
+  onOpenExercise,
+  repSound,
+  onToggleRepSound,
   language,
   onLanguageChange,
   user,
@@ -87,6 +98,57 @@ export default function AppShell({
 }: AppShellProps) {
   const [langModalOpen, setLangModalOpen] = useState(false);
   const isAdmin = Boolean(user.isAdmin);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const router = useRouter();
+
+  // Cmd+K or Ctrl+K opens the palette, and closes it again. Another open dialog keeps the keyboard.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      setPaletteOpen((open) => !open && !document.querySelector("dialog[open]"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const paletteCommands = (): PaletteCommand[] => [
+    ...NAV_ITEMS.map(({ id, label }) => ({
+      id: `tab-${id}`,
+      group: "Go to",
+      label,
+      note: activeTab === id ? "Current" : undefined,
+      run: () => onTabChange(id),
+    })),
+    ...(isAdmin
+      ? [{ id: "diagnostics", group: "Go to", label: "Diagnostics", keywords: "admin audit usage", run: () => router.push("/diagnostics") }]
+      : []),
+    ...EXERCISES.map((name) => ({
+      id: `move-${name.replace(/\s/g, "-")}`,
+      group: "Movements",
+      label: sentenceCase(name),
+      keywords: "spotter exercise practice",
+      note: activeTab === "spotter" && exercise === name ? "Current" : undefined,
+      run: () => onOpenExercise(name),
+    })),
+    ...INDIAN_LANGUAGES.map((l) => ({
+      id: `lang-${l.code}`,
+      group: "Coaching language",
+      label: l.nativeName,
+      lang: langTag(l.code),
+      keywords: l.name,
+      note: l.code === language.code ? `${l.name} · Current` : l.name,
+      run: () => onLanguageChange(l.code),
+    })),
+    {
+      id: "rep-sound",
+      group: "Settings",
+      label: repSound ? "Turn rep sound off" : "Turn rep sound on",
+      keywords: "chime audio mute toggle",
+      run: onToggleRepSound,
+    },
+  ];
   const aiCallsLeft = quota
     ? Math.max(
         0,
@@ -114,7 +176,18 @@ export default function AppShell({
           <Wordmark onClick={() => onTabChange("spotter")} />
         </div>
 
-        <nav className="mt-4 flex flex-col gap-0.5" aria-label="Main navigation">
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="nav-row mt-4"
+          aria-keyshortcuts="Control+K Meta+K"
+        >
+          <Search />
+          <span className="min-w-0 flex-1 truncate">Search</span>
+          <span className="meta">Ctrl K</span>
+        </button>
+
+        <nav className="mt-2 flex flex-col gap-0.5" aria-label="Main navigation">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -279,6 +352,8 @@ export default function AppShell({
           );
         })}
       </nav>
+
+      {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
 
       {/* Language picker */}
       {langModalOpen && (

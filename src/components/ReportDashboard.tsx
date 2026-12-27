@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Activity, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-react";
+import { formatDay } from "@/lib/format";
 import Sparkline from "@/components/Sparkline";
 import { direction, numericValue, type Reading } from "@/lib/trends";
 import ExerciseHowTo from "@/components/ExerciseHowTo";
@@ -139,8 +140,6 @@ function Overview({ inRange, outside, unread }: { inRange: number; outside: numb
   );
 }
 
-const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-
 /**
  * This result against the same test in earlier reports: a small line of values, oldest to newest, and
  * one plain sentence. Text carries the meaning; the line only shows the shape.
@@ -153,7 +152,7 @@ function Trend({ result, earlier }: { result: LabResult; earlier: Reading[] }) {
   const last = past[past.length - 1];
   const dir = direction(last.value, current);
   const word = dir === "same" ? "Same as" : dir === "up" ? "Up from" : "Down from";
-  const label = `${result.test}: ${past.map((r) => `${r.valueText} scanned ${shortDate(r.at)}`).join(", ")}, now ${result.value}`;
+  const label = `${result.test}: ${past.map((r) => `${r.valueText} scanned ${formatDay(r.at)}`).join(", ")}, now ${result.value}`;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-2.5">
       <Sparkline values={values} label={label} />
@@ -162,7 +161,7 @@ function Trend({ result, earlier }: { result: LabResult; earlier: Reading[] }) {
         <span className="font-medium text-ink">
           {word} {last.valueText}
         </span>{" "}
-        in the report scanned {shortDate(last.at)}
+        in the report scanned {formatDay(last.at)}
         {past.length > 1 && ` · ${past.length + 1} readings`}
       </p>
     </div>

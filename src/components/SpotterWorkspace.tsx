@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Mic, Play, RefreshCw, Square, Volume2, VolumeX, Wind } from "lucide-react";
+import { Camera, Mic, Play, RefreshCw, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
+import DailyTargetBar from "@/components/DailyTargetBar";
+import RestTimer from "@/components/RestTimer";
 import TodayPanel from "@/components/TodayPanel";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
 import * as api from "@/lib/api";
@@ -10,6 +12,19 @@ import { langTag, lowerList, sentenceCase } from "@/lib/format";
 import type { IndianLanguage } from "@/lib/languages";
 import type { OutdoorNow } from "@/lib/outdoor";
 import { EXERCISES, type ExerciseName } from "@/lib/pose/rules";
+import type { PoseTelemetry } from "@/lib/pose/telemetry";
+import {
+  dismissFramingTip,
+  framingTipDismissed,
+  HOLD_TARGET_SECONDS,
+  NO_SET_PREFS,
+  readSetPrefs,
+  REP_TARGETS,
+  REST_OPTIONS,
+  writeSetPrefs,
+  type SetPrefs,
+} from "@/lib/setPrefs";
+import { playRepChime } from "@/lib/sound";
 import type { DocumentScan, UserProfile, UserQuota } from "@/lib/types";
 
 interface SpotterWorkspaceProps {
@@ -191,10 +206,124 @@ export default function SpotterWorkspace({
     );
   };
 
-  const handleSaveSet = async () => {
-    const ok = await coach.saveSession();
-    if (ok) engine.resetCounter();
+  // --- Set target, rest timer and auto-save ---------------------------------
+
+  const [prefs, setPrefs] = useState<SetPrefs>(NO_SET_PREFS);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  useEffect(() => {
+    const saved = readSetPrefs();
+    setPrefs(saved);
+    setPrefsOpen(saved.targetReps > 0 || saved.restSeconds > 0);
+    setTipOpen(!framingTipDismissed());
+  }, []);
+  const changePrefs = (patch: Partial<SetPrefs>) => {
+    const next = { ...prefs, ...patch };
+    if (next.targetReps === 0) next.autoSave = false;
+    setPrefs(next);
+    writeSetPrefs(next);
   };
+
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
+  const [restDone, setRestDone] = useState(false);
+  /** A finished set whose automatic save failed. Its count is kept here because the counter has moved on. */
+  const [unsaved, setUnsaved] = useState<PoseTelemetry | null>(null);
+  const [holdSaved, setHoldSaved] = useState(false);
+  const savingSetRef = useRef(false);
+  /** The target is acted on once per set. It re-arms when the count is back below the target. */
+  const targetHitRef = useRef(false);
+  /** The counter must be seen at zero before new reps can end the rest. */
+  const restArmedRef = useRef(false);
+
+  const target = prefs.targetReps === 0 ? 0 : isDesk ? HOLD_TARGET_SECONDS : prefs.targetReps;
+  const liveCount = telemetry.source !== "live" || telemetry.exercise !== exercise ? 0 : isDesk ? telemetry.holdSeconds : telemetry.reps;
+  const targetReached = target > 0 && liveCount >= target;
+
+  const startRest = () => {
+    setRestDone(false);
+    if (prefs.restSeconds === 0) return;
+    restArmedRef.current = false;
+    setRestEndsAt(Date.now() + prefs.restSeconds * 1000);
+  };
+
+  const handleSaveSet = async () => {
+    if (savingSetRef.current) return;
+    savingSetRef.current = true;
+    try {
+      if (await coach.saveSession(engine.getSnapshot())) {
+        engine.resetCounter();
+        startRest();
+      }
+    } finally {
+      savingSetRef.current = false;
+    }
+  };
+
+  /** The counter restarts at once, so the next set is never mixed into this one while it is being saved. */
+  const autoSaveSet = async () => {
+    const pose = engine.getSnapshot();
+    savingSetRef.current = true;
+    engine.resetCounter();
+    startRest();
+    try {
+      const ok = await coach.saveSession(pose);
+      if (!mountedRef.current) return;
+      if (!ok) setUnsaved(pose);
+      else if (pose.exercise === "Desk Posture") setHoldSaved(true);
+    } finally {
+      savingSetRef.current = false;
+    }
+  };
+
+  const retryUnsaved = async () => {
+    if (!unsaved || savingSetRef.current) return;
+    savingSetRef.current = true;
+    try {
+      if (await coach.saveSession(unsaved)) setUnsaved(null);
+    } finally {
+      savingSetRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!targetReached) {
+      targetHitRef.current = false;
+      return;
+    }
+    if (targetHitRef.current || savingSetRef.current) return;
+    // Someone sitting at a desk would save a hold every 45 seconds for hours, so a hold is saved once per start.
+    if (!prefs.autoSave || (isDesk && holdSaved)) return;
+    targetHitRef.current = true;
+    void autoSaveSet();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on each new reading; the rest is read as it stands
+  }, [targetReached, telemetry, prefs.autoSave, holdSaved]);
+
+  // The next rep ends the rest by itself: no tap is needed to start the next set.
+  useEffect(() => {
+    if (liveCount === 0) restArmedRef.current = true;
+    else if (restArmedRef.current && !isDesk) {
+      setRestEndsAt(null);
+      setRestDone(false);
+    }
+  }, [liveCount, isDesk]);
+
+  // A new movement or a stopped camera starts clean.
+  useEffect(() => {
+    setRestEndsAt(null);
+    setRestDone(false);
+    setHoldSaved(false);
+  }, [exercise, engine.source]);
+
+  const resetCount = () => {
+    engine.resetCounter();
+    setHoldSaved(false);
+  };
+
+  const prefsSummary = [
+    prefs.targetReps > 0 ? (isDesk ? `${HOLD_TARGET_SECONDS}s hold` : `${prefs.targetReps} reps`) : null,
+    prefs.restSeconds > 0 ? `${prefs.restSeconds}s rest` : null,
+    prefs.autoSave ? "auto-save" : null,
+  ].filter(Boolean);
 
   const context = [
     `Cues in ${language.name}`,
@@ -223,6 +352,8 @@ export default function SpotterWorkspace({
   return (
     <div className="space-y-6">
       <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />
+
+      <DailyTargetBar user={user} sessions={coach.sessions} />
 
       {/* Title names the context: the exercise being spotted */}
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
@@ -286,6 +417,27 @@ export default function SpotterWorkspace({
         </section>
       )}
 
+      {tipOpen && coach.stats?.totalSessions === 0 && (
+        <section aria-label="Set up your camera" className="card flex items-start justify-between gap-3 px-4 py-3">
+          <ol className="list-decimal space-y-1 pl-4 text-[13px] text-ink-2">
+            <li>Prop your phone at about knee height, two to three metres away.</li>
+            <li>Turn side-on, with your whole body from head to feet in the frame.</li>
+            <li>Use a well-lit spot and keep other people out of the frame.</li>
+          </ol>
+          <button
+            type="button"
+            onClick={() => {
+              dismissFramingTip();
+              setTipOpen(false);
+            }}
+            className="btn btn-ghost btn-sm btn-square -mr-2 shrink-0"
+            aria-label="Dismiss camera setup tip"
+          >
+            <X />
+          </button>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
         {/* The stage: the one rich moment on this screen */}
         <div className="space-y-4 xl:col-span-8">
@@ -307,6 +459,7 @@ export default function SpotterWorkspace({
                   </span>
                   <span className="figure text-sm text-stage-ink">
                     {isDesk ? `${telemetry.holdSeconds}s` : telemetry.reps}
+                    {target > 0 && engine.source === "live" && ` / ${target}${isDesk ? "s" : ""}`}
                   </span>
                 </div>
 
@@ -415,6 +568,48 @@ export default function SpotterWorkspace({
             </div>
           )}
 
+          {telemetry.advisory && (
+            <p className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
+              <span className="dot mt-1.5" data-tone="warn" />
+              <span>{telemetry.advisory}</span>
+            </p>
+          )}
+
+          {restEndsAt !== null && (
+            <RestTimer
+              key={restEndsAt}
+              endsAt={restEndsAt}
+              onEnd={() => {
+                setRestEndsAt(null);
+                setRestDone(true);
+                if (repSound) playRepChime();
+              }}
+              onSkip={() => setRestEndsAt(null)}
+            />
+          )}
+          <div role="status" className="space-y-2 text-[13px] text-ink-2 empty:hidden">
+            {restDone && <p>Rest is over. Start your next set when you are ready.</p>}
+            {targetReached && !prefs.autoSave && <p>Target reached. Save the set, or keep going.</p>}
+            {isDesk && holdSaved && prefs.autoSave && <p>Hold saved. Choose Reset count to time another one.</p>}
+          </div>
+          {unsaved && (
+            <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px] text-ink">
+              <span>
+                {unsaved.exercise === "Desk Posture"
+                  ? `Your ${unsaved.holdSeconds}s hold was not saved.`
+                  : `Your set of ${unsaved.reps} ${sentenceCase(unsaved.exercise)} was not saved.`}
+              </span>
+              <span className="flex gap-2">
+                <button type="button" onClick={() => void retryUnsaved()} disabled={coach.busy.saving} className="btn btn-secondary btn-sm">
+                  Try again
+                </button>
+                <button type="button" onClick={() => setUnsaved(null)} className="btn btn-ghost btn-sm">
+                  Discard
+                </button>
+              </span>
+            </div>
+          )}
+
           {/* Degree readouts and stage actions */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             {metrics.length === 0 ? (
@@ -467,6 +662,65 @@ export default function SpotterWorkspace({
               ? `Form check uses up to 3 AI calls · ${aiCallsLeft} left right now.`
               : "Form check uses up to 3 AI calls. On-device rep counting and drift cues are always free."}
           </p>
+
+          <details open={prefsOpen} onToggle={(e) => setPrefsOpen(e.currentTarget.open)} className="card px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium text-ink">
+              Set target and rest timer
+              {prefsSummary.length > 0 && <span className="font-normal text-ink-2"> · {prefsSummary.join(" · ")}</span>}
+            </summary>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <div className="label" id="set-target-label">
+                  {isDesk ? "Target hold" : "Target reps"}
+                </div>
+                <div className="flex flex-wrap gap-2" role="group" aria-labelledby="set-target-label">
+                  {isDesk ? (
+                    <>
+                      <button type="button" aria-pressed={prefs.targetReps === 0} onClick={() => changePrefs({ targetReps: 0 })} className="chip">
+                        Off
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={prefs.targetReps > 0}
+                        onClick={() => changePrefs({ targetReps: prefs.targetReps || REP_TARGETS[0] })}
+                        className="chip"
+                      >
+                        {HOLD_TARGET_SECONDS}s
+                      </button>
+                    </>
+                  ) : (
+                    [0, ...REP_TARGETS].map((n) => (
+                      <button key={n} type="button" aria-pressed={prefs.targetReps === n} onClick={() => changePrefs({ targetReps: n })} className="chip">
+                        {n === 0 ? "Off" : n}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="label" id="rest-label">
+                  Rest after a saved set
+                </div>
+                <div className="flex flex-wrap gap-2" role="group" aria-labelledby="rest-label">
+                  {[0, ...REST_OPTIONS].map((n) => (
+                    <button key={n} type="button" aria-pressed={prefs.restSeconds === n} onClick={() => changePrefs({ restSeconds: n })} className="chip">
+                      {n === 0 ? "Off" : `${n}s`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="flex min-h-10 items-center gap-3 text-[13px] text-ink-2 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={prefs.autoSave}
+                  disabled={prefs.targetReps === 0}
+                  onChange={(e) => changePrefs({ autoSave: e.target.checked })}
+                  className="size-4 accent-accent"
+                />
+                Save the set by itself when the target is reached on the live camera
+              </label>
+            </div>
+          </details>
         </div>
 
         {/* Coaching rail */}
@@ -594,7 +848,7 @@ export default function SpotterWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={engine.resetCounter}
+                  onClick={resetCount}
                   className="btn btn-ghost btn-lg"
                   title="Reset rep counter"
                 >

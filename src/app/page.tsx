@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import AppShell, { type AppTab } from "@/components/AppShell";
+import AppShell from "@/components/AppShell";
 import AuthGate from "@/components/AuthGate";
 import ChartWorkspace from "@/components/ChartWorkspace";
 import LandingPage from "@/components/LandingPage";
@@ -13,6 +13,7 @@ import SpotterWorkspace from "@/components/SpotterWorkspace";
 import { useAuth } from "@/hooks/useAuth";
 import { useCoach } from "@/hooks/useCoach";
 import { usePoseEngine } from "@/hooks/usePoseEngine";
+import { exerciseFromParam, keepScreen, screenHref, tabFromParam, type AppTab } from "@/lib/deepLink";
 import { DEFAULT_LANGUAGE_CODE, getLanguageByCode } from "@/lib/languages";
 import { isExerciseName, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
@@ -63,9 +64,19 @@ function Home() {
   const signedOutView = viewFromParam(authParam);
   const nextPath = safeNextPath(searchParams.get("next"));
 
-  const [activeTab, setActiveTab] = useState<AppTab>("spotter");
+  // The address decides which screen is open, so links and the browser's back and forward buttons just work.
+  const activeTab = tabFromParam(searchParams.get("tab"));
+  // Other tabs do not name a movement: they keep the last one, so coming back to Spotter finds it again.
+  const lastExerciseRef = useRef<ExerciseName>("Squat");
+  if (activeTab === "spotter") lastExerciseRef.current = exerciseFromParam(searchParams.get("exercise")) ?? "Squat";
+  const exercise = lastExerciseRef.current;
+  const goTo = useCallback((tab: AppTab, movement: ExerciseName = lastExerciseRef.current) => {
+    const href = screenHref(tab, movement);
+    // pushState, which Next keeps in step with useSearchParams, changes the screen without a server request.
+    if (href !== window.location.pathname + window.location.search) window.history.pushState(null, "", href);
+    window.scrollTo(0, 0);
+  }, []);
   const [languageError, setLanguageError] = useState<string | null>(null);
-  const [exercise, setExercise] = useState<ExerciseName>("Squat");
 
   const language = getLanguageByCode(user?.preferredLanguage ?? DEFAULT_LANGUAGE_CODE);
   const coach = useCoach({
@@ -140,22 +151,32 @@ function Home() {
   // An expired or revoked session lands on the sign-in form, with the reason shown there.
   const { sessionExpired } = auth;
   useEffect(() => {
-    if (sessionExpired && signedOutView !== "signin") router.replace("/?auth=signin", { scroll: false });
-  }, [sessionExpired, signedOutView, router]);
+    if (!sessionExpired || signedOutView === "signin") return;
+    router.replace(`/?${keepScreen(searchParams, new URLSearchParams({ auth: "signin" }))}`, { scroll: false });
+  }, [sessionExpired, signedOutView, searchParams, router]);
 
   // Signed in: the auth query has done its job. Continue to the page that asked for sign-in, or tidy the URL.
   const signedIn = user !== null;
   useEffect(() => {
     if (!signedIn) return;
     if (nextPath) router.replace(nextPath);
-    else if (authParam !== null) router.replace("/", { scroll: false });
-  }, [signedIn, nextPath, authParam, router]);
+    else if (authParam !== null) {
+      const screen = keepScreen(searchParams);
+      router.replace(screen.size > 0 ? `/?${screen}` : "/", { scroll: false });
+    }
+  }, [signedIn, nextPath, authParam, searchParams, router]);
+
+  // Opening Profile, by tap, link or back button, re-reads the account.
+  const { refresh } = auth;
+  useEffect(() => {
+    if (activeTab === "profile" && currentUserId) void refresh();
+  }, [activeTab, currentUserId, refresh]);
 
   const { clearError } = auth;
   const showSignedOutView = useCallback(
     (view: SignedOutView, mode: "push" | "replace" = "push") => {
       clearError();
-      const query = new URLSearchParams();
+      const query = keepScreen(searchParams);
       if (view !== "landing") {
         query.set("auth", view);
         if (nextPath) query.set("next", nextPath);
@@ -164,7 +185,7 @@ function Home() {
       if (mode === "replace") router.replace(href, { scroll: false });
       else router.push(href, { scroll: false });
     },
-    [clearError, nextPath, router]
+    [clearError, nextPath, searchParams, router]
   );
 
   const handleCheckForm = useCallback(() => {
@@ -217,10 +238,11 @@ function Home() {
     <AppShell
       key={user.id}
       activeTab={activeTab}
-      onTabChange={(tab) => {
-        setActiveTab(tab);
-        if (tab === "profile") void auth.refresh();
-      }}
+      onTabChange={goTo}
+      exercise={exercise}
+      onOpenExercise={(movement) => goTo("spotter", movement)}
+      repSound={repSound}
+      onToggleRepSound={toggleRepSound}
       language={language}
       onLanguageChange={handleLanguageChange}
       user={user}
@@ -234,7 +256,7 @@ function Home() {
           quota={auth.quota}
           language={language}
           exercise={exercise}
-          onExerciseChange={setExercise}
+          onExerciseChange={(movement) => goTo("spotter", movement)}
           engine={engine}
           coach={coach}
           onCheckForm={handleCheckForm}
@@ -247,7 +269,7 @@ function Home() {
           }}
           onOpenScan={(scan) => {
             coach.openScan(scan);
-            setActiveTab("chart");
+            goTo("chart");
           }}
         />
       )}
@@ -260,23 +282,29 @@ function Home() {
           activePhysioNote={user.activePhysioNote}
           onSyncNoteToProfile={auth.updateProfile}
           onPractice={(movement) => {
-            if (!isExerciseName(movement)) return;
-            setExercise(movement);
-            setActiveTab("spotter");
+            if (isExerciseName(movement)) goTo("spotter", movement);
           }}
         />
       )}
 
-      {activeTab === "log" && <LogWorkspace language={language} coach={coach} />}
+      {activeTab === "log" && <LogWorkspace user={user} language={language} coach={coach} onUpdateProfile={auth.updateProfile} />}
 
       {activeTab === "profile" && (
         <ProfileWorkspace
           user={user}
+          coach={coach}
+          onOpenScan={(scan) => {
+            coach.openScan(scan);
+            goTo("chart");
+          }}
           quota={auth.quota}
           quotaUnavailable={auth.quotaUnavailable}
           busy={auth.busy}
           onUpdateProfile={auth.updateProfile}
-          onSignOut={auth.signOut}
+          onSignOut={async () => {
+            // The next person to sign in on this device starts on the first screen, not on this one's Profile.
+            if (await auth.signOut()) router.replace("/", { scroll: false });
+          }}
         />
       )}
     </AppShell>
