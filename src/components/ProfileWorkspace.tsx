@@ -224,7 +224,7 @@ export default function ProfileWorkspace({
               />
             </div>
             <details open={bodyOpen} onToggle={(e) => setBodyOpen(e.currentTarget.open)}>
-              <summary className="cursor-pointer py-1 text-sm font-medium text-ink">Age, height and weight (optional)</summary>
+              <summary className="cursor-pointer py-2 text-sm font-medium text-ink">Age, height and weight (optional)</summary>
               <div className="mt-3 grid grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="label" htmlFor="prof-age">
@@ -338,7 +338,7 @@ export default function ProfileWorkspace({
               </div>
             </div>
             <details open={targetOpen} onToggle={(e) => setTargetOpen(e.currentTarget.open)}>
-              <summary className="cursor-pointer py-1 text-sm font-medium text-ink">Set your own daily target (optional)</summary>
+              <summary className="cursor-pointer py-2 text-sm font-medium text-ink">Set your own daily target (optional)</summary>
               <p className="mt-1 text-[13px] text-ink-2">
                 Leave these empty to follow your level and goal: {suggested.sets} sets and {suggested.reps} reps a day.
               </p>

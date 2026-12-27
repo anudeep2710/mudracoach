@@ -664,7 +664,7 @@ export default function SpotterWorkspace({
           </p>
 
           <details open={prefsOpen} onToggle={(e) => setPrefsOpen(e.currentTarget.open)} className="card px-4 py-3">
-            <summary className="cursor-pointer text-sm font-medium text-ink">
+            <summary className="-my-1 cursor-pointer py-2 text-sm font-medium text-ink">
               Set target and rest timer
               {prefsSummary.length > 0 && <span className="font-normal text-ink-2"> · {prefsSummary.join(" · ")}</span>}
             </summary>
@@ -715,7 +715,7 @@ export default function SpotterWorkspace({
                   checked={prefs.autoSave}
                   disabled={prefs.targetReps === 0}
                   onChange={(e) => changePrefs({ autoSave: e.target.checked })}
-                  className="size-4 accent-accent"
+                  className="size-6 shrink-0 accent-accent"
                 />
                 Save the set by itself when the target is reached on the live camera
               </label>
