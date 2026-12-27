@@ -1,4 +1,4 @@
-# MudraCoach v2: Neon database setup
+# Neon database setup
 
 This guide takes you from nothing to a working database. Follow the steps in order.
 It takes about 10 minutes. You need a free Neon account and the Sarvam API key.
@@ -66,7 +66,11 @@ columns and the `audit_logs` table itself on first use. It only adds; it never r
 
 ## Step 6: Verify
 
-Open this address in a browser (use your Vercel URL in place of localhost once deployed):
+This check is for the admin account only. If you have not made one, sign up in the app with your own email,
+set `ADMIN_EMAIL` to that address, then restart or redeploy. The sign-up form refuses the admin address once it is set.
+
+Sign in as the admin, then open this address in the same browser.
+Use your Vercel URL in place of localhost once deployed. Other accounts are refused.
 
 ```
 http://localhost:3000/api/db/health
@@ -93,9 +97,9 @@ A correct setup returns:
 
 Then test a real round trip:
 
-1. `POST /api/auth/guest` creates a guest and sets the `mudra_session` cookie.
-2. `GET /api/auth/me` returns that user.
-3. In the Neon SQL Editor, run `SELECT id, full_name, is_guest FROM users;` and confirm the guest row is there.
+1. Create a normal account in the app and finish the set-up screens.
+2. In the Neon SQL Editor, run `SELECT id, full_name, created_at FROM users;` and confirm the new row is there.
+3. Restart the server, reload the app and confirm you are still signed in.
 
 ---
 
@@ -103,8 +107,8 @@ Then test a real round trip:
 
 - **The Sarvam key is server-only.** The app reads it only from `SARVAM_API_KEY`. There is no way to supply a key from the browser.
 - **Preview mode.** With no key (or when a Sarvam call fails or is rate-limited), AI routes answer with `"mode": "preview"` and a `reason`. Preview answers never contain invented transcripts, document values, or model scores presented as real.
-- **Rate limit.** Each signed-in user (or IP address, when signed out) gets 45 live Sarvam calls per 10 minutes, with a ceiling of 400 per server instance. This is to protect the credit balance.
-- **The rate limiter and the in-memory store are per server instance.** On Vercel, several instances can run at once and each keeps its own counters, so the real ceiling can be higher than 45, and in-memory data (when `DATABASE_URL` is unset) is not shared between instances. For a hard limit, set a spend cap in the Sarvam dashboard as well.
+- **AI call limits.** Each account gets 10 calls a day and 25 in total, and all non-admin accounts together get 150 a day. These are counted in the database, so they hold across servers.
+- **Burst limits and the in-memory store are per server instance.** An account can make 6 calls in 10 minutes. On Vercel, several instances can run at once and each keeps its own burst counter. In-memory data (when `DATABASE_URL` is unset) is not shared between instances either.
 - **Passwords** are stored only as salted scrypt hashes. **Session tokens** are stored only as SHA-256 hashes. Neither can be read back from the database.
 - **Deleting a user** (`DELETE FROM users WHERE id = '...'`) also removes that user's sessions, workouts, scans, logs and prism events.
 - **Encryption.** With `APP_ENCRYPTION_KEY` set, scan text and physio notes are encrypted when saved. Older text stays readable and is encrypted the next time it is saved. Checked results, red flags, guidance and training notes are not encrypted.

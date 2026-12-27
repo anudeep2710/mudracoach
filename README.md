@@ -1,60 +1,118 @@
-# MudraCoach — Eyes-Free AI Gym Spotter in 10 Indian Languages
+# MudraCoach
 
-> **Sarvam AI Year-End Hackathon 2026 · Track: Resolution 02 (`Hit the Gym`)**
-> Prop your phone against your water bottle—**MudraCoach** tracks your joints on-device in your browser, runs explicit injury-risk checks via **Sarvam Prism**, gives personalized Indian-food & safe-swap coaching via **Sarvam 105B**, reads blood reports and physio notes with **Document AI**, and speaks short cues in **10 Indian languages** (`Bulbul v4 Flash`).
+An eyes-free gym spotter that runs in the browser and coaches in 10 Indian languages. Prop your phone against a water bottle: MudraCoach tracks your joints on the device, counts your reps and speaks short corrections. It also reads blood reports and physio notes, and shapes its advice around them.
 
----
+**Live app:** [mudracoach.vercel.app](https://mudracoach.vercel.app)
 
-## Core Experience (Web + Mobile-First PWA)
-1. **Landing Page, Account Auth & 2-Step Onboarding (`LandingPage`, `AuthGate`, `/api/auth/*`, `/api/profile`):**
-   * Email + Password Sign Up / Sign In (`crypto.scrypt` + `httpOnly` `mudra_session` cookie; no guest bypass).
-   * Personalize sensitive joints (**Right Knee, Left Knee, Lower Back, Shoulders, Wrists, Neck**), coaching style, training setting (Gym, Home, or Outdoors), diet preference, and native Indian language.
-   * Persistent per-account AI call limits stored in **Neon PostgreSQL** (`10/day`, `25 lifetime`, `6 per 10 min` burst) with a live `AI calls` balance indicator and IST midnight reset—while on-device pose tracking and drift cues remain unlimited.
-2. **Live Form Spotter (`Spotter` tab):**
-   * **Client-side MediaPipe Pose Tracking (₹0 GPU cost; video never leaves the device)** with biomechanical rules & rep counters for **Squat, Pushup, Surya Namaskar, and Desk Posture**, tightening joint limits for flagged injury areas.
-   * Built-in **Guided Demo** athletic figure for instant previews without a camera, plus front/rear phone camera toggle.
-   * Automatic sustained-drift cues run locally via browser speech synthesis (**0 Sarvam credits**); explicit **Check form** / **See a correction** triggers **Sarvam Prism → Sarvam 105B → Bulbul TTS**.
-   * Hands-free mid-set voice commands (**`Saaras v4`**), colloquial translation (**`Mayura v1`**), and an opt-in **Outdoor air & heat** card (Open-Meteo, ~11 km rounded coordinates, 0 Sarvam credits) for users training outdoors.
-3. **Blood Report & Physio Note Scanner (`Scan` tab — `Document AI` + `Sarvam 105B` + NIH MedlinePlus):**
-   * Upload a PDF or take a photo (up to 4 MB, verified magic bytes, explicit preview before submit).
-   * **Blood Reports:** Extracts text via **Sarvam Document AI**, checks each test value against its printed reference range in deterministic server code (`labInsights.ts`) with PII redaction (`docCondense.ts`), enriches verified out-of-range markers with plain-language **NIH MedlinePlus** lab test explanations, and presents structured food, exercise, tip, and doctor-question tabs.
-   * **Physio Notes:** Lets you review the extracted note and explicitly confirm before applying it to your live Spotter profile. Lab reports are blocked from overwriting physio notes.
-   * Reopen any saved scan from history with zero extra AI calls.
-4. **Training Log & Voice Journal (`Training log` tab — `Sarvam Dictate`):**
-   * Dictate post-set notes and soreness hands-free into clean timeline entries alongside saved camera sets and rep stats—privately scoped per account in **Neon PostgreSQL**.
-5. **Admin-Only Diagnostics (`/diagnostics`, `/api/admin/diagnostics`):**
-   * Strictly gated to the configured admin account; exposes per-user daily AI credit usage, Neon health, and manual live probes for Sarvam endpoints.
+Built for the Sarvam AI Year-End Hackathon 2026, track Resolution 02 (Hit the Gym).
 
----
+![Spotter tab, showing the guided demo figure, today's target and the coaching panel](docs/images/spotter.png)
 
-## Judge Walkthrough (2-Minute Test Flow)
-1. **Create an account** on the landing page (under 30 seconds) and pick your language + optional joint flags.
-2. **Guided Demo (`Spotter` tab):** Tap **See a correction** or **Try a sample form check** to see **Sarvam Prism + Sarvam 105B + Bulbul** run live and watch the `AI calls` counter update immediately.
-3. **Live Camera Set (`Spotter` tab):** Tap **Start camera**, complete reps (on-device MediaPipe counts them locally), and tap **Save set** (resets the rep counter and logs the set to **Training log**).
-4. **Scan (`Scan` tab):** Upload a blood report PDF or physio note photo, confirm the document type, and tap **Read this document** to inspect verified out-of-range results, MedlinePlus explanations, and tailored suggestions.
+## Contents
 
----
+- [Features](#features)
+- [Try it in two minutes](#try-it-in-two-minutes)
+- [How it works](#how-it-works)
+- [Sarvam AI products used](#sarvam-ai-products-used)
+- [Getting started](#getting-started)
+- [Environment variables](#environment-variables)
+- [Scripts](#scripts)
+- [Project structure](#project-structure)
+- [Deployment](#deployment)
+- [Usage limits](#usage-limits)
+- [Security and privacy](#security-and-privacy)
+- [Health disclaimer](#health-disclaimer)
+- [Credits](#credits)
 
-## 7 Sarvam AI Products Wired Server-Side
-*(Zero API-key input in the UI — `SARVAM_API_KEY` stays strictly server-side with bounded caching, burst rate limiting, and persistent Neon daily/lifetime caps.)*
+## Features
 
-| Product | API Route | Role |
-| :--- | :--- | :--- |
-| **Sarvam 105B** | `src/app/api/sarvam/chat/route.ts`, `insights/route.ts` | Safe exercise swaps, Indian recovery food guidance & verified blood-report suggestions |
-| **Sarvam Prism** | `src/app/api/sarvam/prism/route.ts` | System-1 calibrated injury risk, form score & action gate (`POST /v2/systemone`) |
-| **Document AI** | `src/app/api/sarvam/document/route.ts` | Async PDF/photo parsing (`maxDuration = 60`) for blood reports, physio notes & food labels |
-| **Saaras v4** | `src/app/api/sarvam/stt/route.ts` | Hands-free mid-set codemix voice commands |
-| **Bulbul v4 Flash** | `src/app/api/sarvam/tts/route.ts` | Low-latency spoken form corrections in 10 Indian languages (LRU cached) |
-| **Sarvam Dictate** | `src/app/api/sarvam/dictate/route.ts` | Clean hands-free post-set & pain logging |
-| **Mayura v1** | `src/app/api/sarvam/translate/route.ts` | Colloquial translation across all 10 Indian languages (cached) |
+### Spotter
 
-**10 Supported Indian Languages:** `hi-IN` (हिन्दी) · `ta-IN` (தமிழ்) · `te-IN` (తెలుగు) · `bn-IN` (বাংলা) · `kn-IN` (ಕನ್ನಡ) · `ml-IN` (മലയാളം) · `mr-IN` (मराठी) · `gu-IN` (ગુજરાતી) · `pa-IN` (ਪੰਜਾਬੀ) · `od-IN` (ଓଡ଼ିଆ)
+- Tracks pose and counts reps on the device for squats, pushups, Surya Namaskar and desk posture. Camera video never leaves the browser.
+- Tightens its limits for the areas you flag: right knee, left knee, lower back, shoulders, wrists and neck.
+- Speaks a correction when your form drifts, using the browser's own voice and no AI calls.
+- Runs a full AI form check when you ask for one, and answers spoken questions between sets.
+- Offers a rep target or a 45-second hold, a rest timer and optional auto-save.
+- Includes a guided demo figure, so you can try it without a camera.
+- Shows air quality and heat for people who train outdoors.
 
----
+### Scan
 
-## Local Setup, Neon PostgreSQL & Vercel Deployment
+- Reads blood reports, physio notes and food labels from a PDF or photo of up to 4 MB.
+- Checks each blood result against the range printed on the report, using fixed rules rather than AI.
+- Explains out-of-range results in plain language with information from NIH MedlinePlus.
+- Asks before a physio note becomes your active one.
+- Reopens saved scans without using another AI call.
 
-### 1. Install & Run Locally
+### Training log
+
+- Takes dictated or typed notes, and sets logged by hand.
+- Finds sets and sore joints in a note, and offers one-tap buttons to log them.
+- Shows your week, daily target and form trends, with search and filters.
+
+### Profile and navigation
+
+- Shows today's target, streak, average form and latest blood report in one place.
+- Lists the devices signed in to your account and lets you sign any of them out.
+- Opens a command palette with `Ctrl+K` or `Cmd+K`.
+- Gives each tab its own link, such as `/?tab=spotter&exercise=Pushup`.
+
+**Languages:** Hindi, Tamil, Telugu, Bengali, Kannada, Malayalam, Marathi, Gujarati, Punjabi and Odia.
+
+![Training log tab, showing the week, daily target, manual set form and notes](docs/images/training-log.png)
+
+## Try it in two minutes
+
+1. [Create an account](https://mudracoach.vercel.app/?auth=signup), then choose a language and any areas to protect.
+2. On **Spotter**, select **See a correction** to watch the demo figure get coached. No camera is needed.
+3. Select **Start camera**, do a few reps, then select **Save set**.
+4. On **Scan**, upload a blood report or physio note, confirm the document type and select **Read this document**.
+5. Open **Training log** to see your set.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    Camera --> Pose["MediaPipe pose tracking"]
+    Pose --> Rules["Form rules and rep counter"]
+    Rules --> Cue["On-device voice cue"]
+  end
+  Rules -->|"joint angles, no video"| API["Next.js API routes"]
+  API --> Sarvam["Sarvam AI"]
+  API --> Neon[("Neon PostgreSQL")]
+  API --> Data["MedlinePlus, Open Food Facts, wger, Open-Meteo"]
+```
+
+- **Frontend:** Next.js 15 (App Router), React 19, TypeScript and Tailwind CSS 4.
+- **Pose tracking:** MediaPipe Tasks Vision, running in the browser.
+- **Backend:** Next.js API routes on Vercel.
+- **Database:** Neon PostgreSQL, with an in-memory store when no database is set.
+
+## Sarvam AI products used
+
+All seven are called from the server, so the API key never reaches the browser.
+
+| Product | Route | Used for |
+| --- | --- | --- |
+| Sarvam 105B | `/api/sarvam/chat`, `/api/sarvam/insights` | Coaching replies, exercise swaps, food ideas and blood report suggestions |
+| Sarvam Prism | `/api/sarvam/prism` | Injury risk, form score and recommended action |
+| Document AI | `/api/sarvam/document` | Reading blood reports, physio notes and food labels |
+| Saaras | `/api/sarvam/stt` | Spoken questions between sets |
+| Bulbul | `/api/sarvam/tts` | Spoken replies and corrections |
+| Sarvam Dictate | `/api/sarvam/dictate` | Dictated training notes |
+| Mayura | `/api/sarvam/translate` | Translating replies between the 10 languages |
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 22.18 or later, and npm
+- Optional: a [Sarvam AI](https://indus.sarvam.ai) API key
+- Optional: a [Neon](https://neon.tech) PostgreSQL database
+
+### Run it locally
+
 ```bash
 git clone https://github.com/anudeep2710/mudracoach.git
 cd mudracoach
@@ -62,12 +120,96 @@ npm install
 cp .env.example .env.local
 npm run dev
 ```
-The app runs immediately with zero env vars (using honest preview envelopes and an in-memory dev store) and activates live Sarvam APIs + Neon PostgreSQL as soon as `SARVAM_API_KEY` and `DATABASE_URL` are set.
 
-### 2. Provision Neon PostgreSQL
-See **[db/NEON_SETUP.md](./db/NEON_SETUP.md)** and **[db/schema.sql](./db/schema.sql)** for the 8-table schema (`users`, `auth_sessions`, `workout_sessions`, `prism_events`, `document_scans`, `voice_logs`, `ai_usage_daily`, `audit_logs`) and `/api/db/health` verification.
+Open [http://localhost:3000](http://localhost:3000).
 
-### 3. Deploy to Vercel
-1. Import the GitHub repository in [vercel.com/new](https://vercel.com/new).
-2. Add Environment Variables: `SARVAM_API_KEY`, `DATABASE_URL`, and `ADMIN_EMAIL` (optional override). Set `APP_ENCRYPTION_KEY` to encrypt saved scan text and physio notes (see `.env.example`).
-3. Deploy and verify `GET /api/db/health` (as admin) returns `{ storage: "neon", tablesReady: true, sarvamConfigured: true }`.
+You can leave every variable empty. AI features then return clearly labelled previews, and data is kept in memory until the server restarts.
+
+To keep your data, follow the [database setup guide](db/NEON_SETUP.md).
+
+## Environment variables
+
+Set these in `.env.local` for local work, or in the Vercel project settings. Never commit `.env.local`.
+
+| Variable | Purpose | If empty |
+| --- | --- | --- |
+| `SARVAM_API_KEY` | Turns on the live AI features | AI features return labelled previews |
+| `DATABASE_URL` | Neon connection string | Data is kept in memory and lost on restart |
+| `APP_ENCRYPTION_KEY` | Encrypts saved scan text and physio notes. Use at least 32 random characters. | That text is stored unencrypted |
+| `ADMIN_EMAIL` | The account allowed to open `/diagnostics` | The project owner's address is used, so set this on your own deployment |
+| `OFF_CONTACT` | Contact address sent to Open Food Facts with each lookup | No contact address is sent |
+
+Keep a safe copy of `APP_ENCRYPTION_KEY` and do not change it. Text encrypted with a lost or changed key cannot be recovered.
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Starts the development server |
+| `npm run build` | Creates a production build |
+| `npm start` | Serves the production build |
+| `npm test` | Runs the unit tests with Node's built-in test runner |
+| `npx tsc --noEmit` | Checks types |
+
+## Project structure
+
+```text
+mudracoach/
+├── db/               Database schema and setup guide
+├── docs/images/      README screenshots
+├── public/           Icons and web app manifest
+├── src/
+│   ├── app/          Pages and API routes
+│   ├── components/   Screens and shared interface parts
+│   ├── hooks/        Account, coaching and pose tracking state
+│   └── lib/          Business rules, data access and outside services
+│       └── pose/     Joint angles, form rules and rep counting
+└── tests/            Unit tests
+```
+
+## Deployment
+
+1. Import the repository at [vercel.com/new](https://vercel.com/new).
+2. Add the [environment variables](#environment-variables) you need.
+3. Create the tables by running [`db/schema.sql`](db/schema.sql) in the Neon SQL Editor.
+4. Deploy. If you change a variable later, redeploy for it to take effect.
+5. To use `/diagnostics`, sign up in the app with your own email first. Then set `ADMIN_EMAIL` to that address and redeploy. The sign-up form refuses the admin address once it is set.
+
+A database made with an older version is upgraded on first use. The upgrade only adds columns and tables. See the [database setup guide](db/NEON_SETUP.md) for details and checks.
+
+## Usage limits
+
+These limits protect the shared AI credits. Rep counting and on-device cues are always unlimited.
+
+| Limit | AI calls |
+| --- | --- |
+| Per account, per day | 10 |
+| Per account, in total | 25 |
+| Per account, in any 10 minutes | 6 |
+| All non-admin accounts together, per day | 150 |
+
+Daily limits reset at midnight IST. One full form check uses up to 3 calls.
+
+## Security and privacy
+
+- **Video stays on the device.** Pose tracking runs in the browser, and camera frames are never uploaded.
+- **AI features send data to Sarvam AI.** Depending on the feature, that is joint angles, voice recordings, uploaded documents, or your profile and physio note.
+- **Passwords and sessions** are stored only as hashes, and the session cookie cannot be read by scripts.
+- **Encryption at rest** covers scan text and physio notes when `APP_ENCRYPTION_KEY` is set. Checked blood results, guidance and training notes are not encrypted.
+- **Outside requests** from the server go only to a fixed list of services.
+- **Admin data** needs the admin account and a fresh password check every 15 minutes.
+- **An audit log** keeps security events for 90 days, with masked emails and shortened IP addresses.
+- **Location** is used only for the outdoor check, and is rounded to about 11 km.
+
+## Health disclaimer
+
+MudraCoach gives general fitness guidance. It is not a medical device, and it does not diagnose or treat any condition. Speak to a doctor or physiotherapist about pain, injuries and test results.
+
+## Credits
+
+- [Sarvam AI](https://www.sarvam.ai) for language, speech and document models
+- [MediaPipe](https://ai.google.dev/edge/mediapipe) for pose tracking
+- [MedlinePlus](https://medlineplus.gov), from the US National Library of Medicine, for lab test information
+- [Open Food Facts](https://world.openfoodfacts.org) for food data
+- [wger](https://wger.de) for exercise information
+- [Open-Meteo](https://open-meteo.com) for weather and air quality
