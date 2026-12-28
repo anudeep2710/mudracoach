@@ -4,6 +4,7 @@
 // warning; after it, Groq sums the set up. Whatever fails a check is dropped, and the fixed sentences
 // (lib/pose/cueText.ts) are used instead.
 
+import { isEnglish } from "@/lib/languages";
 import type { CueKey, ExerciseName } from "@/lib/pose/rules";
 import { isExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
@@ -289,7 +290,7 @@ export function readBackPrompt(languageName: string, lines: readonly string[]): 
   ].join("\n");
 }
 
-/** True when a sentence can be read aloud by a voice of the user's language: no English letters left in it. */
+/** True when a sentence can be read aloud by a voice of an Indian language: no English letters left in it. */
 export function isSpeakable(translated: string, maxChars = 240): boolean {
   return translated.length > 0 && translated.length <= maxChars && !/[A-Za-z]/.test(translated);
 }
@@ -316,12 +317,21 @@ export function checkedLines(english: readonly [CueKey, string][], native: reado
   return out;
 }
 
+/** Groq's own sentences by cue, for a user who chose English: there is nothing to translate or read back. */
+export function linesInEnglish(english: readonly [CueKey, string][]): Lines {
+  const out: Lines = {};
+  for (const [key, text] of english) (out[key] ??= []).push(text);
+  return out;
+}
+
 /** Reads warnings from the server or from this device's storage. Anything unexpected is left out. */
-export function cleanLines(value: unknown, exercise: ExerciseName): Lines {
+export function cleanLines(value: unknown, exercise: ExerciseName, languageCode: string): Lines {
   const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const out: Lines = {};
   for (const key of cuesFor(exercise)) {
-    const list = Array.isArray(raw[key]) ? (raw[key] as unknown[]).filter((t): t is string => typeof t === "string" && isSpeakable(t, 120)) : [];
+    // English has no script of its own to look for, so it is checked as Groq's answer was.
+    const fits = (t: unknown): t is string => (isEnglish(languageCode) ? readWarning(t, key) === t : typeof t === "string" && isSpeakable(t, 120));
+    const list = Array.isArray(raw[key]) ? (raw[key] as unknown[]).filter(fits) : [];
     if (list.length > 0) out[key] = list.slice(0, WAYS_PER_CUE);
   }
   return out;

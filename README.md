@@ -1,6 +1,6 @@
 # MudraCoach
 
-An eyes-free gym spotter that runs in the browser and coaches in 10 Indian languages. Prop your phone against a water bottle: MudraCoach tracks your joints on the device, counts your reps and speaks short corrections. It also reads blood reports and physio notes, and shapes its advice around them.
+An eyes-free gym spotter that runs in the browser and coaches in 10 Indian languages and English. Prop your phone against a water bottle: MudraCoach tracks your joints on the device, counts your reps and speaks short corrections. It also reads blood reports and physio notes, and shapes its advice around them.
 
 **Live app:** [mudracoach.vercel.app](https://mudracoach.vercel.app)
 
@@ -58,7 +58,7 @@ Built for the Sarvam AI Year-End Hackathon 2026, track Resolution 02 (Hit the Gy
 - Opens a command palette with `Ctrl+K` or `Cmd+K`.
 - Gives each tab its own link, such as `/?tab=spotter&exercise=Pushup`.
 
-**Languages:** Hindi, Tamil, Telugu, Bengali, Kannada, Malayalam, Marathi, Gujarati, Punjabi and Odia.
+**Languages:** Hindi, Tamil, Telugu, Bengali, Kannada, Malayalam, Marathi, Gujarati, Punjabi, Odia and English.
 
 ![Training log tab, showing the week, daily target, manual set form and notes](docs/images/training-log.png)
 
@@ -103,7 +103,7 @@ All seven are called from the server, so the API key never reaches the browser.
 | Saaras | `/api/sarvam/stt` | Spoken questions between sets |
 | Bulbul | `/api/sarvam/tts` | Spoken replies and corrections |
 | Sarvam Dictate | `/api/sarvam/dictate` | Dictated training notes |
-| Mayura | `/api/sarvam/translate` | Translating replies between the 10 languages |
+| Mayura | `/api/sarvam/translate` | Translating replies between the 10 Indian languages and English |
 
 ### The coach's words (Groq)
 
@@ -112,9 +112,11 @@ The on-device rules decide what is wrong. Groq (`openai/gpt-oss-120b`) decides h
 - **Before a set:** when the camera starts, Groq writes two ways to say each warning for that exercise. Sarvam 105B translates them in one call. Groq then reads the translations back in English, and any that no longer mean the same are dropped. The rest play at once during the set. This costs two or three Groq calls and one Sarvam call. The server keeps the sentences until it restarts, and the device keeps a complete list.
 - **After a set:** the device counts the reps each mistake was seen in and notes the worst angle. Groq turns that into two sentences and Sarvam 105B translates them: one call each. A summary with a number that was not counted is dropped.
 
+For English, Groq's sentences are used as they are: nothing is translated or read back.
+
 Until Groq's sentences arrive, or when they cannot be made, ready-made sentences are used.
 
-The browser's own voice reads automatic cues for free. Where it has none for the language, Bulbul reads them, which uses one more AI call for each new phrase. Chrome on Windows, for example, has a voice for Hindi but not for the other nine languages.
+The browser's own voice reads automatic cues for free. Where it has none for the language, Bulbul reads them, which uses one more AI call for each new phrase. Chrome on Windows, for example, has a voice for Hindi but not for the other nine Indian languages.
 
 ## Getting started
 

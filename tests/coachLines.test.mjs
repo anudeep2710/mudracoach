@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
-  checkedLines, cleanLines, cuesFor, isSpeakable, linesPrompt, parseSummaryInput, readLines, readList, readSummary, readWarning, sameSummary, summaryPrompt,
+  checkedLines, cleanLines, cuesFor, isSpeakable, linesInEnglish, linesPrompt, parseSummaryInput, readLines, readList, readSummary, readWarning, sameSummary, summaryPrompt,
 } from "../src/lib/coachLines.ts";
 import { askGroq } from "../src/lib/groq.ts";
 import { CUE_TEXT_EN } from "../src/lib/pose/rules.ts";
@@ -54,8 +54,16 @@ test("a translation that changed the meaning or is not in the script is dropped"
 });
 
 test("saved sentences are checked again when they are read", () => {
-  assert.deepEqual(cleanLines({ squat_too_deep: ["ऊपर उठिए", "<script>", 4], desk_slouching: ["सीधे"], x: ["y"] }, "Squat"), { squat_too_deep: ["ऊपर उठिए"] });
-  for (const bad of [null, 5, "x", []]) assert.deepEqual(cleanLines(bad, "Squat"), {});
+  assert.deepEqual(cleanLines({ squat_too_deep: ["ऊपर उठिए", "<script>", 4], desk_slouching: ["सीधे"], x: ["y"] }, "Squat", "hi-IN"), { squat_too_deep: ["ऊपर उठिए"] });
+  for (const bad of [null, 5, "x", []]) assert.deepEqual(cleanLines(bad, "Squat", "hi-IN"), {});
+  assert.deepEqual(cleanLines({ squat_too_deep: ["Rise up a little."] }, "Squat", "hi-IN"), {});
+});
+
+test("for English, Groq's checked sentences are used as they are", () => {
+  const lines = linesInEnglish([["squat_too_deep", "Rise up a little."], ["squat_too_deep", "Come up slightly."], ["squat_back_rounding", "Lift your chest."]]);
+  assert.deepEqual(lines, { squat_too_deep: ["Rise up a little.", "Come up slightly."], squat_back_rounding: ["Lift your chest."] });
+  assert.deepEqual(cleanLines(lines, "Squat", "en-IN"), lines);
+  assert.deepEqual(cleanLines({ squat_too_deep: ["Go deeper.", "<script>", 4, "ऊपर उठिए"] }, "Squat", "en-IN"), {});
 });
 
 const set = { exercise: "Squat", count: 8, faults: [{ cueKey: "squat_back_rounding", count: 3, worst: 38 }] };

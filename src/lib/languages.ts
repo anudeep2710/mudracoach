@@ -10,7 +10,7 @@ export interface IndianLanguage {
   samplePostureCue: string;
 }
 
-// The 10 Indian languages MudraCoach supports across Saaras (STT), Bulbul (TTS), Mayura (translate),
+// The 10 Indian languages, and English (India) last, that MudraCoach supports across Saaras (STT), Bulbul (TTS), Mayura (translate),
 // Dictate and Sarvam 105B. `nativeName` and the three cue phrases are in native script;
 // `sampleVoiceCommand` is deliberately romanized code-mix, the way people actually speak to the app.
 // `speakerV3` must be a valid bulbul:v3 speaker: it is the fallback voice when bulbul:v4-flash is rejected.
@@ -125,6 +125,17 @@ export const INDIAN_LANGUAGES: IndianLanguage[] = [
     sampleGoodCue: "ବହୁତ ବଢ଼ିଆ. ଠିକ୍ ଫର୍ମ, ଜାରି ରଖନ୍ତୁ.",
     samplePostureCue: "କାନ୍ଧ ସିଧା କରନ୍ତୁ ଏବଂ ବେକ ଟିକେ ଉପରକୁ ରଖନ୍ତୁ।",
   },
+  {
+    code: "en-IN",
+    name: "English",
+    nativeName: "English",
+    speakerV4: "simran_en_customer",
+    speakerV3: "ritu",
+    sampleVoiceCommand: "My right knee hurts a little, give me an easier option",
+    sampleSquatCue: "Keep your knees a little further back and your back straight.",
+    sampleGoodCue: "Very good. Your form is right, keep going like this.",
+    samplePostureCue: "Straighten your shoulders and lift your neck a little.",
+  },
 ];
 
 export const DEFAULT_LANGUAGE_CODE = "hi-IN";
@@ -134,6 +145,9 @@ export const SUPPORTED_LANGUAGE_CODES: readonly string[] = INDIAN_LANGUAGES.map(
 export function isSupportedLanguage(code: string): boolean {
   return SUPPORTED_LANGUAGE_CODES.includes(code);
 }
+
+/** English needs no translation: the coach's words are written in it. */
+export const isEnglish = (code: string): boolean => code === "en-IN";
 
 /** Unknown or missing codes fall back to Hindi. */
 export function getLanguageByCode(code: string): IndianLanguage {

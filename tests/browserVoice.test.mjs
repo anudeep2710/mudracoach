@@ -11,5 +11,7 @@ test("a voice is used only for its own language", () => {
   assert.equal(voiceForLanguage(v("ta-LK", "ta-IN"), "ta-IN").lang, "ta-IN");
   assert.equal(voiceForLanguage(v("en-US", "ta"), "ta-IN").lang, "ta");
   assert.equal(voiceForLanguage(v("en-US"), "en-IN").lang, "en-US");
+  assert.equal(voiceForLanguage(v("hi-IN", "en-US", "en_IN"), "en-IN").lang, "en_IN");
+  assert.equal(voiceForLanguage(v("hi-IN"), "en-IN"), null);
   assert.equal(voiceForLanguage(v("or-IN"), "od-IN").lang, "or-IN");
 });

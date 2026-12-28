@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { parseSummaryInput, readSummary, sameSummary, SUMMARY_SCHEMA, summaryPrompt } from "@/lib/coachLines";
 import { askGroq, isGroqConfigured } from "@/lib/groq";
 import { handle, readJsonBody, requireUser } from "@/lib/http";
-import { getLanguageByCode, isSupportedLanguage } from "@/lib/languages";
+import { getLanguageByCode, isEnglish, isSupportedLanguage } from "@/lib/languages";
 import { badRequest, getSarvamKey, liveGate, NO_KEY_REASON, sarvamResponse } from "@/lib/sarvam";
 import { translateLines } from "@/lib/translateLines";
 import { getUserQuota } from "@/lib/usage";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 // POST /api/spotter/summary { exercise, count, faults: [{ cueKey, count }], languageCode }
-// After a set: Groq words what the device counted, Sarvam 105B translates it.
+// After a set: Groq words what the device counted, Sarvam 105B translates it (not for English).
 export async function POST(req: NextRequest) {
   return handle(async () => {
     const startedAt = Date.now();
@@ -38,6 +38,7 @@ export async function POST(req: NextRequest) {
 
     const gate = await liveGate(req, user);
     if (!gate.live) return respond(null, gate.reason);
+    if (isEnglish(languageCode)) return respond(english);
     const native = await translateLines(gate.apiKey, [english], getLanguageByCode(languageCode).name);
     if (!native.ok) return respond(null, native.reason);
     if (!sameSummary(english, native.lines[0])) return respond(null, "The translation changed the numbers, so it is not used.");

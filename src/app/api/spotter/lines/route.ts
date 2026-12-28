@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
-import { checkedLines, cuesFor, linesPrompt, linesSchema, LIST_SCHEMA, readBackPrompt, readLines, readList, type Lines } from "@/lib/coachLines";
+import { checkedLines, cuesFor, linesInEnglish, linesPrompt, linesSchema, LIST_SCHEMA, readBackPrompt, readLines, readList, type Lines } from "@/lib/coachLines";
 import { askGroq, isGroqConfigured } from "@/lib/groq";
 import { handle, readJsonBody, requireUser } from "@/lib/http";
-import { getLanguageByCode, isSupportedLanguage } from "@/lib/languages";
+import { getLanguageByCode, isEnglish, isSupportedLanguage } from "@/lib/languages";
 import { isExerciseName, type CueKey } from "@/lib/pose/rules";
 import { badRequest, BoundedCache, getSarvamKey, liveGate, NO_KEY_REASON, sarvamResponse } from "@/lib/sarvam";
 import { translateLines } from "@/lib/translateLines";
@@ -18,7 +18,7 @@ const nativeLines = new BoundedCache<Lines>(80);
 
 // POST /api/spotter/lines { exercise, languageCode }
 // Before a set: Groq writes the warnings, Sarvam 105B translates them, Groq reads them back, and only those that
-// still mean the same are returned.
+// still mean the same are returned. In English, Groq's own sentences are returned as they are.
 export async function POST(req: NextRequest) {
   return handle(async () => {
     const startedAt = Date.now();
@@ -64,6 +64,12 @@ export async function POST(req: NextRequest) {
 
     const gate = await liveGate(req, user);
     if (!gate.live) return respond(null, false, gate.reason);
+    // The set still counts as one AI call, so English has the same limits as every other language.
+    if (isEnglish(languageCode)) {
+      const lines = linesInEnglish(english);
+      nativeLines.set(nativeKey, lines);
+      return respond(lines, false);
+    }
     const { name } = getLanguageByCode(languageCode);
     const native = await translateLines(gate.apiKey, english.map(([, text]) => text), name);
     if (!native.ok) return respond(null, false, native.reason);

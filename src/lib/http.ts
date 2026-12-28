@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, stepUpExpiry } from "@/lib/auth";
 import { TARGET_REPS_RANGE, TARGET_SETS_RANGE } from "@/lib/dailyTarget";
-import { isSupportedLanguage } from "@/lib/languages";
+import { isSupportedLanguage, SUPPORTED_LANGUAGE_CODES } from "@/lib/languages";
 import { DB_WRITE_LIMIT, rateLimit } from "@/lib/rateLimit";
 import {
   COACHING_TONES,
@@ -202,7 +202,7 @@ export function parseProfilePatch(body: Record<string, unknown>): ProfilePatch {
   }
   if (body.preferredLanguage !== undefined) {
     if (typeof body.preferredLanguage !== "string" || !isSupportedLanguage(body.preferredLanguage)) {
-      throw new HttpError(400, "preferredLanguage must be one of the 10 supported language codes (e.g. hi-IN).");
+      throw new HttpError(400, `preferredLanguage must be one of the ${SUPPORTED_LANGUAGE_CODES.length} supported language codes (e.g. hi-IN).`);
     }
     patch.preferredLanguage = body.preferredLanguage;
   }

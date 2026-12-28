@@ -22,7 +22,7 @@ interface TranslateData {
 function languageCode(value: unknown, fallback: string): string | null {
   if (value === undefined || value === null || value === "") return fallback;
   if (typeof value !== "string") return null;
-  return value === "en-IN" || isSupportedLanguage(value) ? value : null;
+  return isSupportedLanguage(value) ? value : null;
 }
 
 // Product 7: Mayura (Sarvam Translate) across the 10 supported Indian languages and English

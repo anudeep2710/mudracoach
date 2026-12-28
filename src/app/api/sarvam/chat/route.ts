@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { handle, readJsonBody, requireUser } from "@/lib/http";
-import { getLanguageByCode, type IndianLanguage } from "@/lib/languages";
+import { getLanguageByCode, isEnglish, type IndianLanguage } from "@/lib/languages";
 import {
   liveGate,
   sarvamFetch,
@@ -127,12 +127,15 @@ export async function POST(req: NextRequest) {
     const gate = await liveGate(req, user);
     if (!gate.live) return preview(gate.reason);
 
+    const english = isEnglish(lang.code);
+    const cueStyle = english ? "in plain English" : `in ${lang.name} script`;
+    const replyStyle = english ? "in plain, natural English only, even when the user mixes in another language" : `in natural ${lang.name} (or code-mix matching the user)`;
     const systemPrompt = parents
       ? `You are MudraCoach's warm, deeply respectful Indian family wellness caller speaking to an older Indian parent in ${lang.name} (${lang.code}). Keep replies under 35 words, warm and culturally respectful, focused on gentle walking, hydration and joint safety.
 
 ${profileBlock(user)}
 
-Respond strictly in valid JSON with keys "reply", "voiceCue" (6-12 words in ${lang.name} script), "swappedExercise", "indianNutritionSwap".`
+Respond strictly in valid JSON with keys "reply", "voiceCue" (6-12 words ${cueStyle}), "swappedExercise", "indianNutritionSwap".`
       : `You are MudraCoach, an India-first biomechanics, rehab and home-food fitness coach.
 Reply language: ${lang.name} (${lang.code}).
 Current exercise: ${exercise}.
@@ -142,8 +145,8 @@ Current exercise: ${exercise}.
 ${profileBlock(user)}
 
 Respond strictly in valid JSON with these keys:
-- "reply": concise 2-3 sentence actionable coaching response in natural ${lang.name} (or code-mix matching the user), in the coaching tone they asked for, addressing them by first name when known
-- "voiceCue": ultra-short 6-12 word spoken cue in ${lang.name} script for instant TTS playback
+- "reply": concise 2-3 sentence actionable coaching response ${replyStyle}, in the coaching tone they asked for, addressing them by first name when known
+- "voiceCue": ultra-short 6-12 word spoken cue ${cueStyle} for instant TTS playback
 - "swappedExercise": a specific joint-safe exercise swap if pain, fatigue or an injury flag applies, else the current exercise
 - "indianNutritionSwap": one specific Indian home-food protein/recovery recommendation that fits their diet`;
 

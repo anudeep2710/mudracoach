@@ -162,7 +162,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
               <p className="page-sub">Pick the voice your spotter speaks in when it corrects your form mid-set</p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
               {INDIAN_LANGUAGES.map((lang) => {
                 const active = preferredLanguage === lang.code;
                 return (
@@ -177,7 +177,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                       <span lang={langTag(lang.code)} className="native block text-sm font-medium text-ink">
                         {lang.nativeName}
                       </span>
-                      <span className="block text-xs text-ink-3">{lang.name}</span>
+                      {lang.name !== lang.nativeName && <span className="block text-xs text-ink-3">{lang.name}</span>}
                     </span>
                     {active && <Check className="text-accent-ink" />}
                   </button>

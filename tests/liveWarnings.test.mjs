@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { INDIAN_LANGUAGES } from "../src/lib/languages.ts";
+import { INDIAN_LANGUAGES, isEnglish } from "../src/lib/languages.ts";
 import { computePoseMetrics, EMPTY_METRICS, LANDMARK_COUNT, LM } from "../src/lib/pose/angles.ts";
 import { CUE_TEXT, cueTextFor } from "../src/lib/pose/cueText.ts";
 import { demoLandmarks } from "../src/lib/pose/demo.ts";
@@ -144,13 +144,13 @@ test("a correction ends once, after good form has held", () => {
   assert.equal(warnings("Desk Posture", (ms) => (ms < 1000 ? bad("desk_slouching") : ms < 1200 || ms > 1400 ? good : bad("desk_slouching")), 5000).recovered, 1);
 });
 
-test("every cue has a speakable sentence of its own in all ten languages", () => {
+test("every cue has a speakable sentence of its own in all ten Indian languages and English", () => {
   const keys = Object.keys(CUE_TEXT_EN).sort();
   for (const { code } of INDIAN_LANGUAGES) {
     assert.deepEqual(Object.keys(CUE_TEXT[code]).sort(), keys, code);
     const texts = Object.values(CUE_TEXT[code]);
     assert.equal(new Set(texts).size, texts.length, `${code} repeats a sentence`);
-    for (const text of texts) assert.ok(isSpeakable(text) && text.length < 90, `${code}: ${text}`);
+    for (const text of texts) assert.ok((isEnglish(code) ? /^[A-Z][A-Za-z ,]+\.$/.test(text) : isSpeakable(text)) && text.length < 90, `${code}: ${text}`);
   }
 });
 

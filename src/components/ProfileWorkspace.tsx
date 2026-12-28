@@ -441,7 +441,7 @@ export default function ProfileWorkspace({
               >
                 {INDIAN_LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code} lang={langTag(l.code)}>
-                    {l.nativeName} ({l.name})
+                    {l.nativeName === l.name ? l.name : `${l.nativeName} (${l.name})`}
                   </option>
                 ))}
               </select>

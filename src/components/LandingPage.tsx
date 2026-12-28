@@ -44,7 +44,7 @@ function seg(a: readonly [number, number], b: readonly [number, number]) {
 
 const POINTS = [
   "Counts your reps, and checks squat depth and body line from your joint angles",
-  "Speaks corrections in 10 Indian languages",
+  "Speaks corrections in 10 Indian languages and English",
   "Video never leaves your phone",
 ] as const;
 
@@ -299,7 +299,7 @@ export default function LandingPage({
             </div>
 
             <div id="languages" className="scroll-mt-24">
-              <h2 className="page-title">Ten Indian languages</h2>
+              <h2 className="page-title">Ten Indian languages and English</h2>
               <p className="page-sub">Pick the language your spotter speaks. Change it any time.</p>
               <ul className="mt-6 flex flex-wrap gap-2">
                 {INDIAN_LANGUAGES.map((lang) => (
@@ -310,7 +310,7 @@ export default function LandingPage({
                     <span lang={langTag(lang.code)} className="native text-sm font-medium text-ink">
                       {lang.nativeName}
                     </span>
-                    <span className="text-xs text-ink-3">{lang.name}</span>
+                    {lang.name !== lang.nativeName && <span className="text-xs text-ink-3">{lang.name}</span>}
                   </li>
                 ))}
               </ul>

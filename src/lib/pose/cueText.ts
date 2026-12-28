@@ -1,4 +1,4 @@
-// What the spotter says and shows for each cue, in all ten languages. Fixed sentences, so a warning needs no
+// What the spotter says and shows for each cue, in all ten Indian languages and English. Fixed sentences, so a warning needs no
 // AI call: it is on screen at once, and its audio can be a file (see lib/voiceClips.ts). Pure data.
 
 import type { CueKey } from "./rules";
@@ -276,6 +276,33 @@ export const CUE_TEXT: Record<string, CueTexts> = {
     desk_head_tilted: "ମୁଣ୍ଡ ଗୋଟିଏ ପଟକୁ ଢଳିଛି, ସିଧା କରନ୍ତୁ।",
     desk_leaning_side: "ଗୋଟିଏ ପଟକୁ ଢଳନ୍ତୁ ନାହିଁ, ସିଧା ବସନ୍ତୁ।",
   },
+  "en-IN": {
+    good_form: "Very good, keep going like this.",
+    body_not_visible: "Step back a little, I cannot see your whole body.",
+    get_in_position: "Turn your side to the camera and get into position.",
+    turn_side_on: "Turn your side to the camera.",
+    squat_too_deep: "Do not go so low, come up a little.",
+    squat_knee_protect: "Protect your knee, bend it less.",
+    squat_back_rounding: "Lift your chest, keep your back straight.",
+    pushup_hips_sagging: "Lift your hips, keep your body straight.",
+    pushup_hips_piking: "Lower your hips a little, keep your body straight.",
+    pushup_shoulder_depth: "Do not go so low, protect your shoulders.",
+    pushup_hands_position: "Place your hands right under your shoulders.",
+    surya_plank_sagging: "Tighten your stomach, do not let your hips drop.",
+    surya_fold_bend_knees: "Bend your knees a little as you fold forward.",
+    surya_knee_too_deep: "Do not bend your knee so much.",
+    surya_arms_bent: "Straighten both arms above your head.",
+    head_out_of_line: "Keep your head in line with your back.",
+    desk_neck_forward: "Your head is too far forward, bring it back.",
+    desk_slouching: "Sit up with your back straight.",
+    desk_shoulders_uneven: "Keep both shoulders level.",
+    desk_hand_raised: "Put your hand down.",
+    desk_looking_up: "Lower your chin a little and look ahead.",
+    desk_looking_down: "Lift your head and look ahead.",
+    desk_head_turned: "Turn your face to the front.",
+    desk_head_tilted: "Your head is tilted to one side, straighten it.",
+    desk_leaning_side: "Do not lean to one side, sit up straight.",
+  },
 };
 
 /** The sentence for a cue in the user's language. Unknown languages get Hindi, as everywhere in the app. */
@@ -295,6 +322,7 @@ export const NUMBER_WORDS: Record<string, readonly string[]> = {
   "gu-IN": "એક બે ત્રણ ચાર પાંચ છ સાત આઠ નવ દસ અગિયાર બાર તેર ચૌદ પંદર સોળ સત્તર અઢાર ઓગણીસ વીસ".split(" "),
   "pa-IN": "ਇੱਕ ਦੋ ਤਿੰਨ ਚਾਰ ਪੰਜ ਛੇ ਸੱਤ ਅੱਠ ਨੌਂ ਦਸ ਗਿਆਰਾਂ ਬਾਰਾਂ ਤੇਰਾਂ ਚੌਦਾਂ ਪੰਦਰਾਂ ਸੋਲਾਂ ਸਤਾਰਾਂ ਅਠਾਰਾਂ ਉੱਨੀ ਵੀਹ".split(" "),
   "od-IN": "ଏକ ଦୁଇ ତିନି ଚାରି ପାଞ୍ଚ ଛଅ ସାତ ଆଠ ନଅ ଦଶ ଏଗାର ବାର ତେର ଚଉଦ ପନ୍ଦର ଷୋହଳ ସତର ଅଠର ଊଣେଇଶ କୋଡ଼ିଏ".split(" "),
+  "en-IN": "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" "),
 };
 
 /** Everything that is recorded for a language, by clip name: the warnings, and "n1" to "n20". */

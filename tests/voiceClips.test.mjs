@@ -12,7 +12,7 @@ test("a rep is counted aloud from 1 to 20 in every language, and by the chime af
     for (let reps = 1; reps <= 20; reps++) assert.equal(repClipUrlFor(reps, code), `/voice/${code}/n${reps}.mp3`);
     for (const reps of [0, 21, 100]) assert.equal(repClipUrlFor(reps, code), null);
   }
-  assert.equal(repClipUrlFor(1, "en-IN"), null);
+  assert.equal(repClipUrlFor(1, "fr-FR"), null);
   assert.equal(repClipUrlFor(1, "hi-IN", {}), null);
   assert.equal(repClipUrlFor(1, "hi-IN", { "hi-IN/n1": "दो" }), null);
 });

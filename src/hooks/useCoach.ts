@@ -18,7 +18,7 @@ import { clipSource, clipUrlFor, clipUrlForText, loadClips, sayRepNumber, stopRe
 import { cleanLines, cuesFor, sharedCue, type Lines } from "@/lib/coachLines";
 import { condenseDocumentText } from "@/lib/docCondense";
 import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
-import type { IndianLanguage } from "@/lib/languages";
+import { isEnglish, type IndianLanguage } from "@/lib/languages";
 import { cueTextFor } from "@/lib/pose/cueText";
 import type { CueKey, ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
@@ -51,7 +51,7 @@ const linesKey = (exercise: ExerciseName, languageCode: string) => `${LINES_KEY}
 
 function readSavedLines(exercise: ExerciseName, languageCode: string): Lines | null {
   try {
-    const lines = cleanLines(JSON.parse(window.localStorage.getItem(linesKey(exercise, languageCode)) ?? "null"), exercise);
+    const lines = cleanLines(JSON.parse(window.localStorage.getItem(linesKey(exercise, languageCode)) ?? "null"), exercise, languageCode);
     return Object.keys(lines).length > 0 ? lines : null;
   } catch {
     return null;
@@ -128,7 +128,7 @@ export interface VoiceCue {
   auto?: boolean;
   /** The fixed sentence this is, so it can be shown again in another language. */
   cueKey?: CueKey;
-  /** Set when Groq worded the text and Sarvam 105B translated it. Missing for ready-made phrases. */
+  /** Set when Groq worded the text (and, except in English, Sarvam 105B translated it). Missing for ready-made phrases. */
   wordedBy?: "groq";
 }
 
@@ -1160,7 +1160,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         } catch {
           // Storage is full or blocked: the sentences last until the page is closed.
         }
-        if (!res.data.cached) markProduct("sarvam105b", "live", null, res.latencyMs);
+        // English sentences are Groq's own: Sarvam 105B did no work on them.
+        if (!res.data.cached && !isEnglish(code)) markProduct("sarvam105b", "live", null, res.latencyMs);
       }
       onUsageChangedRef.current?.();
       if (isShown()) setWarningSource(lines ? { state: "groq", reason: null } : { state: "ready-made", reason: res.ok ? res.reason : res.error });

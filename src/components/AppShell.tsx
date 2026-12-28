@@ -138,7 +138,7 @@ export default function AppShell({
       label: l.nativeName,
       lang: langTag(l.code),
       keywords: l.name,
-      note: l.code === language.code ? `${l.name} · Current` : l.name,
+      note: [l.name !== l.nativeName && l.name, l.code === language.code && "Current"].filter(Boolean).join(" · ") || undefined,
       run: () => onLanguageChange(l.code),
     })),
     {
@@ -322,7 +322,7 @@ export default function AppShell({
         </div>
 
         <footer className="mx-auto hidden w-full max-w-[1440px] items-center justify-between border-t border-line px-8 py-4 text-[13px] text-ink-3 lg:flex">
-          <span>MudraCoach · Built with Sarvam AI across 10 Indian languages</span>
+          <span>MudraCoach · Built with Sarvam AI across 10 Indian languages and English</span>
           {isAdmin ? (
             <Link
               href="/diagnostics"
@@ -390,7 +390,7 @@ export default function AppShell({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 overflow-y-auto overscroll-contain px-5 pb-5">
+            <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2 overflow-y-auto overscroll-contain px-5 pb-5">
               {INDIAN_LANGUAGES.map((lang) => {
                 const selected = lang.code === language.code;
                 return (
@@ -408,7 +408,7 @@ export default function AppShell({
                       <span lang={langTag(lang.code)} className="native block text-sm font-medium text-ink">
                         {lang.nativeName}
                       </span>
-                      <span className="block text-xs text-ink-3">{lang.name}</span>
+                      {lang.name !== lang.nativeName && <span className="block text-xs text-ink-3">{lang.name}</span>}
                     </span>
                     {selected && <Check className="text-accent-ink" />}
                   </button>

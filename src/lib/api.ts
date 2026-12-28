@@ -816,7 +816,7 @@ function envelope<T>(res: ApiResult<unknown>, normalize: (data: Json) => T): Sar
   };
 }
 
-// --- The coach's words (Groq writes them, Sarvam 105B translates them) --------
+// --- The coach's words (Groq writes them, Sarvam 105B translates them, except into English)
 
 export interface SpotterLinesData {
   /** Ways to say each warning in the user's language, or null when there are none. */
@@ -827,7 +827,7 @@ export interface SpotterLinesData {
 
 export async function spotterLines(exercise: ExerciseName, languageCode: string): Promise<SarvamResult<SpotterLinesData>> {
   return envelope<SpotterLinesData>(await request("/api/spotter/lines", jsonInit("POST", { exercise, languageCode })), (d) => {
-    const lines = cleanLines(d.lines, exercise);
+    const lines = cleanLines(d.lines, exercise, languageCode);
     return { lines: Object.keys(lines).length > 0 ? lines : null, cached: bool(d.cached) };
   });
 }
@@ -1091,7 +1091,7 @@ export interface TranslateData {
 
 export interface TranslateRequest {
   text: string;
-  /** One of the 10 supported codes or "en-IN". Defaults to "en-IN" on the server. */
+  /** One of the supported codes. Defaults to "en-IN" on the server. */
   sourceLanguageCode?: string;
   /** Defaults to "hi-IN" on the server. */
   targetLanguageCode?: string;

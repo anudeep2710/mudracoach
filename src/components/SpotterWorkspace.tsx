@@ -12,7 +12,7 @@ import TodayPanel from "@/components/TodayPanel";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
 import * as api from "@/lib/api";
 import { langTag, lowerList, sentenceCase } from "@/lib/format";
-import type { IndianLanguage } from "@/lib/languages";
+import { isEnglish, type IndianLanguage } from "@/lib/languages";
 import type { OutdoorNow } from "@/lib/outdoor";
 import { cueTextFor } from "@/lib/pose/cueText";
 import { EXERCISES, FRONT_ADVISORY, type CueKey, type ExerciseName } from "@/lib/pose/rules";
@@ -465,7 +465,9 @@ export default function SpotterWorkspace({
   /** Who wrote the sentence on screen, or what is being prepared when none is. */
   const credit = (byGroq: boolean | null) =>
     byGroq === true
-      ? "Groq + Sarvam 105B"
+      ? isEnglish(language.code)
+        ? "Worded by Groq"
+        : "Groq + Sarvam 105B"
       : engine.source !== "live"
       ? null
       : source.state === "writing"

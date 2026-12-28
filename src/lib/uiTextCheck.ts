@@ -1,3 +1,4 @@
+import { isEnglish } from "@/lib/languages";
 import { BAND_WORDS, KEPT_ENGLISH, UI_ENGLISH, type UiKey } from "@/lib/uiText";
 
 // Used by scripts/make-ui-text.mjs and the tests only, not by the app.
@@ -182,13 +183,13 @@ export function textProblem(key: UiKey, code: string, text: string | undefined):
   return null;
 }
 
-/** Every line that is missing, out of date or unfit, except those kept in English on purpose. */
+/** Every line that is missing, out of date or unfit, except those kept in English on purpose. English itself needs none. */
 export function uiTextProblems(
   codes: readonly string[],
   list: Record<string, Record<string, string>>,
   from: Record<string, Record<string, string>>
 ): { code: string; key: UiKey; problem: string }[] {
-  return codes.flatMap((code) =>
+  return codes.filter((code) => !isEnglish(code)).flatMap((code) =>
     (Object.keys(UI_ENGLISH) as UiKey[]).flatMap((key) => {
       if (KEPT_ENGLISH[`${code}/${key}`]) return [];
       const problem = from[code]?.[key] !== askFor(key, code) ? "missing or changed" : textProblem(key, code, list[code]?.[key]);

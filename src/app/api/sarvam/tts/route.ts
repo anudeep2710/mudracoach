@@ -45,7 +45,7 @@ function readAudio(data: unknown): string | null {
   return typeof record.audio === "string" && record.audio ? record.audio : null;
 }
 
-// Product 5: Bulbul text-to-speech (v4 flash first, bulbul:v3 fallback) in 10 Indian languages
+// Product 5: Bulbul text-to-speech (v4 flash first, bulbul:v3 fallback) in 10 Indian languages and English
 // Endpoint: POST https://api.sarvam.ai/text-to-speech
 export async function POST(req: NextRequest) {
   return handle(async () => {
