@@ -20,7 +20,7 @@ export interface RateLimitResult {
 }
 
 /** 6 Sarvam calls per 10 minutes per non-admin user (burst guard; persistent daily/lifetime cap also applies). */
-export const SARVAM_LIMIT: RateLimitOptions = { limit: 6, windowMs: 10 * 60 * 1000 };
+export const SARVAM_LIMIT: RateLimitOptions = { limit: 15, windowMs: 10 * 60 * 1000 };
 /** Higher 10-minute burst limit for admin testing. */
 export const SARVAM_ADMIN_BURST_LIMIT: RateLimitOptions = { limit: 60, windowMs: 10 * 60 * 1000 };
 /** Per-IP ceiling across all accounts on that IP to stop multi-account credit drain. */

@@ -3,12 +3,11 @@
 import React, { useState } from "react";
 import { Activity, AlertCircle, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-react";
 import { formatDay } from "@/lib/format";
+import UiText from "@/components/UiText";
 import Sparkline from "@/components/Sparkline";
 import { direction, numericValue, type Reading } from "@/lib/trends";
 import {
   isMisread,
-  MISREAD_LABEL,
-  MISREAD_SENTENCE,
   outOfRange,
   rangeBounds,
   unreadSentence,
@@ -22,6 +21,8 @@ interface ReportDashboardProps {
   insights: ReportInsights | null;
   note: string | null;
   languageName: string;
+  /** The language of the safety lines, such as "te-IN". */
+  languageCode: string;
   /** True for an older saved scan that kept only its out-of-range results: totals are not shown. */
   partial?: boolean;
   /** Readings of the same test from reports scanned earlier, oldest first. Empty when there are none. */
@@ -199,7 +200,7 @@ function Trend({ result, earlier }: { result: LabResult; earlier: Reading[] }) {
   );
 }
 
-function ResultCard({ result, earlier = [] }: { result: LabResult; earlier?: Reading[] }) {
+function ResultCard({ result, earlier = [], code }: { result: LabResult; earlier?: Reading[]; code: string }) {
   const misread = isMisread(result);
   const isLabOnly = !misread && result.statusSource === "lab" && !rangeBounds(result.range);
   return (
@@ -211,7 +212,7 @@ function ResultCard({ result, earlier = [] }: { result: LabResult; earlier?: Rea
       {misread && (
         <p className="flex items-start gap-1.5 text-[13px] font-medium text-bad">
           <AlertCircle className="mt-0.5 shrink-0" />
-          {MISREAD_LABEL}
+          <UiText k="report_misread" code={code} />
         </p>
       )}
       <div className="text-2xl font-medium tabular-nums text-ink">
@@ -340,6 +341,7 @@ export default function ReportDashboard({
   insights,
   note,
   languageName,
+  languageCode,
   partial = false,
   earlierFor,
 }: ReportDashboardProps) {
@@ -373,7 +375,13 @@ export default function ReportDashboard({
   const misread = insights.results.filter(isMisread);
   const inRange = insights.results.filter((r) => r.status === "normal" && !isMisread(r));
   const noRange = insights.results.filter((r) => r.status === "unknown" && !isMisread(r));
-  const unreadText = unreadSentence(insights);
+  const unread = insights.droppedRows;
+  const unreadText = unreadSentence(insights) ? (
+    <>
+      <UiText k={unread === 1 ? "report_unread_one" : "report_unread"} code={languageCode} n={unread} />
+      {insights.unreadTests?.length ? ` Not read: ${insights.unreadTests.join(", ")}.` : ""}
+    </>
+  ) : null;
   // Three or more misread rows mean the photo was read badly: advice built on it is not shown at all.
   const adviceHidden = misread.length >= 3;
   const hasSuggestions = !adviceHidden && insights.improve.length + insights.exercises.length + insights.tips.length > 0;
@@ -383,18 +391,18 @@ export default function ReportDashboard({
   return (
     <div className="space-y-7">
       <p className="well px-4 py-2.5 text-[13px] text-ink-2">
-        AI read this report. Check values and units against your original report and discuss results with your doctor.
+        <UiText k="report_ai_read" code={languageCode} />
       </p>
       {(misread.length > 0 || unreadText) && (
         <div role="alert" className="well space-y-2 px-4 py-3 text-sm font-medium text-ink">
           {[
-            misread.length > 0 ? MISREAD_SENTENCE : "",
-            adviceHidden ? "Suggestions are hidden for this scan, because several values look misread." : "",
+            misread.length > 0 && <UiText k="report_some_misread" code={languageCode} />,
+            adviceHidden && <UiText k="report_hidden" code={languageCode} />,
             unreadText,
           ]
             .filter(Boolean)
-            .map((line) => (
-            <p key={line} className="flex items-start gap-2">
+            .map((line, i) => (
+            <p key={i} className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 shrink-0 text-bad" />
               <span className="min-w-0 break-words">{line}</span>
             </p>
@@ -449,7 +457,7 @@ export default function ReportDashboard({
             // As many cards across as fit at 17rem each; one under another in the narrow column beside the suggestions.
             <ul className={`grid grid-cols-[repeat(auto-fit,minmax(min(17rem,100%),1fr))] gap-3 ${beside ? "xl:grid-cols-1" : ""}`}>
               {[...misread, ...flagged].map((r, idx) => (
-                <ResultCard key={idx} result={r} earlier={earlierFor?.(r)} />
+                <ResultCard key={idx} result={r} earlier={earlierFor?.(r)} code={languageCode} />
               ))}
             </ul>
           )}

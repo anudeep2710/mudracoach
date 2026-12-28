@@ -431,6 +431,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       state={doc.insightsState}
                       insights={doc.insights}
                       note={doc.insightsNote}
+                      languageCode={doc.languageCode || language.code}
                       languageName={getLanguageByCode(doc.languageCode || language.code).name}
                       partial={Boolean(doc.savedAt && doc.insightsNote)}
                       earlierFor={(r) => earlierReadings(trends, r, { scanId: doc.scanId, at: doc.savedAt })}

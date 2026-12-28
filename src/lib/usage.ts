@@ -8,8 +8,10 @@ import type { UserProfile, UserQuota } from "@/lib/types";
  * BEFORE the check-and-increment statement takes its MVCC snapshot (race-proof under parallel bursts).
  */
 export const QUOTA_CONFIG = {
-  userDailyLimit: 10,
-  userLifetimeLimit: 25,
+  // Raised on 28 Dec 2026 for the hackathon judging period, so one thorough visit is not refused.
+  // The shared daily total below is unchanged, so the most that can be spent in a day is unchanged.
+  userDailyLimit: 40,
+  userLifetimeLimit: 120,
   adminDailyLimit: 150,
   globalNonAdminDailyLimit: 150,
 } as const;

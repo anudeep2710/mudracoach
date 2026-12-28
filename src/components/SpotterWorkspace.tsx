@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, CameraOff, Mic, Play, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
+import { Camera, CameraOff, Info, Mic, Play, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
 import { FormBand, LiveFigure, LivePanel, LiveTopBar, RestCountdown, VoiceLanguageSelect } from "@/components/LiveWorkout";
 import DailyTargetBar from "@/components/DailyTargetBar";
+import UiText from "@/components/UiText";
+import { cameraErrorKey, type UiKey } from "@/lib/uiText";
 import RestTimer from "@/components/RestTimer";
 import TodayPanel from "@/components/TodayPanel";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
@@ -116,9 +118,19 @@ export default function SpotterWorkspace({
   const { telemetry } = engine;
   const isDesk = exercise === "Desk Posture";
   const nativeLang = langTag(language.code);
+  const word = (k: UiKey, n?: number) => <UiText k={k} code={language.code} n={n} />;
 
   // In the user's language. The English line behind it carries the numbers.
-  const shownCue = useSteadyCue(telemetry.cueKey, telemetry.exercise);
+  const steadyCue = useSteadyCue(telemetry.cueKey, telemetry.exercise);
+  // Until the live camera has followed a person once, nothing on screen may call the form good.
+  const [personSeen, setPersonSeen] = useState(false);
+  const cameraOn = engine.camera === "on";
+  const following = cameraOn && telemetry.source === "live" && telemetry.tracked;
+  useEffect(() => {
+    if (!cameraOn) setPersonSeen(false);
+    else if (following) setPersonSeen(true);
+  }, [cameraOn, following]);
+  const shownCue: CueKey = cameraOn && !personSeen && steadyCue !== "turn_side_on" ? "get_in_position" : steadyCue;
   const status = {
     tone:
       shownCue === "good_form" || shownCue === "get_in_position"
@@ -535,19 +547,21 @@ export default function SpotterWorkspace({
     </section>
   );
 
+  const cameraErrorName = engine.cameraError && cameraErrorKey(engine.cameraError);
+  const cameraErrorText = cameraErrorName ? word(cameraErrorName) : engine.cameraError;
   const cameraProblem = smallScreen && engine.cameraError && (
     <div role="alert" className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
       <span className="dot mt-1.5" data-tone="warn" />
-      <span>{engine.cameraError}</span>
+      <span>{cameraErrorText}</span>
     </div>
   );
 
   const setupSteps = setupOpen && (
     <section aria-label="Set up your camera" className="card flex items-start justify-between gap-3 px-4 py-3">
       <ol className="list-decimal space-y-1 pl-4 text-[13px] text-ink-2">
-        <li>Prop your {smallScreen ? "phone" : "laptop or phone"} at about knee height, two to three metres away.</li>
-        <li>Turn side-on, with your whole body from head to feet in the frame.</li>
-        <li>Use a well-lit spot and keep other people out of the frame.</li>
+        <li>{word("setup_step_place")}</li>
+        <li>{word("setup_step_side")}</li>
+        <li>{word("setup_step_light")}</li>
       </ol>
       <button
         type="button"
@@ -641,13 +655,13 @@ export default function SpotterWorkspace({
   const targetChoice = (
               <div className="space-y-1">
                 <div className="label" id="set-target-label">
-                  {isDesk ? "Target hold" : "Target reps"}
+                  {word(isDesk ? "target_hold" : "target_reps")}
                 </div>
                 <div className="flex flex-wrap gap-2" role="group" aria-labelledby="set-target-label">
                   {isDesk ? (
                     <>
                       <button type="button" aria-pressed={prefs.targetReps === 0} onClick={() => changePrefs({ targetReps: 0 })} className="chip">
-                        Off
+                        {word("off")}
                       </button>
                       <button
                         type="button"
@@ -661,7 +675,7 @@ export default function SpotterWorkspace({
                   ) : (
                     [0, ...REP_TARGETS].map((n) => (
                       <button key={n} type="button" aria-pressed={prefs.targetReps === n} onClick={() => changePrefs({ targetReps: n })} className="chip">
-                        {n === 0 ? "Off" : n}
+                        {n === 0 ? word("off") : n}
                       </button>
                     ))
                   )}
@@ -678,7 +692,7 @@ export default function SpotterWorkspace({
                 <div className="flex flex-wrap gap-2" role="group" aria-labelledby="rest-label">
                   {[0, ...REST_OPTIONS].map((n) => (
                     <button key={n} type="button" aria-pressed={prefs.restSeconds === n} onClick={() => changePrefs({ restSeconds: n })} className="chip">
-                      {n === 0 ? "Off" : `${n}s`}
+                      {n === 0 ? word("off") : `${n}s`}
                     </button>
                   ))}
                 </div>
@@ -713,10 +727,10 @@ export default function SpotterWorkspace({
               <div className="min-w-0">
                 <h2 className="section-title flex items-center gap-2">
                   {recording && <span className="dot bg-accent" />}
-                  {recording ? "Listening, tap to send" : coach.busy.voice ? "Transcribing" : "Speak to your spotter"}
+                  {recording ? word("speak_listening") : coach.busy.voice ? "Transcribing" : word("speak_title")}
                 </h2>
                 <p className="text-[13px] text-ink-2">
-                  Say where it hurts or ask for an easier swap, in {language.name} or Hinglish
+                  {word("speak_about")}
                 </p>
                 {recording && (
                   <button type="button" onClick={discardRecording} className="btn btn-ghost btn-sm mt-2 -ml-2">
@@ -816,13 +830,13 @@ export default function SpotterWorkspace({
     <section aria-label="Start a set" className={smallScreen ? "space-y-4" : "card space-y-4 p-5"}>
       <button type="button" onClick={onStartCamera} className="btn btn-primary h-14 w-full text-base">
         <Camera />
-        Start camera
+        {word("start_camera")}
       </button>
       {/* Without a sidebar a camera problem is explained under the button. On a laptop it is in the picture. */}
       {cameraProblem}
       {targetChoice}
       <button type="button" aria-expanded={setupOpen} onClick={() => (setupOpen ? closeSetup() : setSetupAsked(true))} className="btn btn-secondary btn-lg w-full">
-        {smallScreen ? "Set up my phone" : "Set up my camera"}
+        {word(smallScreen ? "setup_phone" : "setup_camera")}
       </button>
       {setupSteps}
       <p className="text-xs text-ink-3">The figure is a sample. Its reps are not saved.</p>
@@ -866,7 +880,7 @@ export default function SpotterWorkspace({
                 onClose={stopRequested}
               />
             )}
-            {immersive && <FormBand cueKey={shownCue} paused={engine.camera === "starting" ? "Starting camera" : restEndsAt !== null ? "Rest" : null} />}
+            {immersive && <FormBand cueKey={shownCue} code={language.code} paused={engine.camera === "starting" ? "band_starting" : restEndsAt !== null ? "band_rest" : null} />}
             {/* Above the picture, never over it: the whole figure has to be seen. */}
             {!immersive && (
               <div className="flex min-h-11 items-center gap-3 px-3 py-1.5 text-[13px] text-stage-ink">
@@ -897,21 +911,22 @@ export default function SpotterWorkspace({
               {!smallScreen && engine.cameraError && (
                 <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-stage p-6 text-center text-stage-ink">
                   <CameraOff className="size-10 text-stage-warn" />
-                  <p className="max-w-md text-lg leading-7">{engine.cameraError}</p>
+                  <p className="max-w-md text-lg leading-7">{cameraErrorText}</p>
                   <button type="button" onClick={onStartCamera} className="btn btn-live btn-lg">
-                    Try again
+                    {word("try_again")}
                   </button>
                 </div>
               )}
             </div>
             {immersive && (
               <LivePanel
+                code={language.code}
                 starting={engine.camera === "starting"}
                 figure={
                   restEndsAt !== null ? (
-                    <LiveFigure label="Rest" value={<RestCountdown key={restEndsAt} endsAt={restEndsAt} onEnd={endRest} />} />
+                    <LiveFigure label={word("band_rest")} value={<RestCountdown key={restEndsAt} endsAt={restEndsAt} onEnd={endRest} />} />
                   ) : (
-                    <LiveFigure label={isDesk ? "Seconds held" : "Reps"} value={liveCount} goal={target > 0 ? String(target) : undefined} />
+                    <LiveFigure label={word(isDesk ? "seconds_held" : "reps")} value={liveCount} goal={target > 0 ? String(target) : undefined} percent={isDesk && target > 0 ? (liveCount / target) * 100 : undefined} />
                   )
                 }
                 notice={coach.notice && coach.notice.kind !== "error" ? coach.notice.text : null}
@@ -923,9 +938,14 @@ export default function SpotterWorkspace({
                 onReplay={() => void coach.replayCue()}
                 messages={
                   <>
-                    {advisory && <p lang={advisory.lang} className="native text-base text-stage-ink-2">{advisory.text}</p>}
+                    {advisory && (
+                      <p className="live-tip text-base text-stage-ink-2">
+                        <Info aria-hidden="true" />
+                        <span lang={advisory.lang} className="native">{advisory.text}</span>
+                      </p>
+                    )}
                     {micError && <p role="alert" className="text-base text-stage-ink-2">{micError}</p>}
-                    {screenCredit && <p className="text-sm text-stage-ink-2">{screenCredit}</p>}
+                    {screenCredit && <p className="live-credit text-sm text-stage-ink-2">{screenCredit}</p>}
                     {setMessages}
                     {unsavedNotice}
                   </>
@@ -942,7 +962,7 @@ export default function SpotterWorkspace({
                 transcribing={coach.busy.voice}
                 onMic={() => void toggleVoiceCommand()}
                 onDiscardRecording={discardRecording}
-                leaving={confirmLeave && !nothingToSave ? (isDesk ? `your ${liveCount}s hold` : `${liveCount} ${liveCount === 1 ? "rep" : "reps"}`) : null}
+                leaving={confirmLeave && !nothingToSave ? { ask: isDesk ? "ask_save_hold" : liveCount === 1 ? "ask_save_one" : "ask_save_reps", n: liveCount } : null}
                 onSaveAndLeave={() => void saveAndStop()}
                 onLeave={engine.stopCamera}
                 onStay={() => setConfirmLeave(false)}
@@ -981,7 +1001,7 @@ export default function SpotterWorkspace({
           </div>
 
           {smallScreen && !immersive && startCard}
-          {smallScreen && <DailyTargetBar user={user} sessions={coach.sessions} />}
+          {smallScreen && <DailyTargetBar user={user} sessions={coach.sessions} code={language.code} />}
           {smallScreen && coach.voiceCue && (
           <div className="card flex items-center justify-between gap-3 px-4 py-3 sm:hidden">
             <div className="min-w-0">
@@ -1053,9 +1073,9 @@ export default function SpotterWorkspace({
           {talkCard}
           <details open={moreOpen} onToggle={(e) => setMoreOpen(e.currentTarget.open)} className="card px-4">
             <summary className="cursor-pointer py-3 text-base font-medium text-ink">
-              More
+              {word("more")}
               <span className="block text-[13px] font-normal text-ink-2">
-                Coaching plan, form check, rest timer, your week and last report
+                {word("more_about")}
               </span>
             </summary>
             <div className="space-y-4 pb-4">
@@ -1072,7 +1092,7 @@ export default function SpotterWorkspace({
         </>
       ) : (
         <>
-          <DailyTargetBar user={user} sessions={coach.sessions} />
+          <DailyTargetBar user={user} sessions={coach.sessions} code={language.code} />
           <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />
           {outdoorCheck}
         </>

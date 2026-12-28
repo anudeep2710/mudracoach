@@ -5,6 +5,8 @@ import { ArrowRight, Check } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import { langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
+import UiText from "@/components/UiText";
+import type { UiKey } from "@/lib/uiText";
 import type { AuthActionResult } from "@/hooks/useAuth";
 import type { ProfilePatch, UserProfile } from "@/lib/types";
 
@@ -46,6 +48,15 @@ export const DIET_OPTIONS = [
   { id: "vegan", label: "Vegan" },
   { id: "jain", label: "Jain" },
 ] as const;
+
+const JOINT_WORDS: Record<(typeof INJURY_OPTIONS)[number], UiKey> = {
+  "Right Knee": "joint_right_knee",
+  "Left Knee": "joint_left_knee",
+  "Lower Back": "joint_lower_back",
+  Shoulders: "joint_shoulders",
+  Wrists: "joint_wrists",
+  Neck: "joint_neck",
+};
 
 interface AuthGateProps {
   /** A signed-in user who has not finished onboarding. Sign-up and sign-in live on the landing page. */
@@ -126,6 +137,8 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
     await saveOnboarding({ preferredLanguage, injuryFlags });
   };
 
+  const word = (k: UiKey) => <UiText k={k} code={preferredLanguage} />;
+
   return (
     <div className="flex min-h-dvh items-center justify-center bg-page p-4 sm:p-6">
       <div className="card enter w-full max-w-xl space-y-6 rounded-2xl p-6 sm:p-8">
@@ -187,11 +200,11 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
             </div>
 
             <div ref={injuryRef} className="space-y-2" role="group" aria-labelledby="setup-injury">
-              <div className="label" id="setup-injury">Injured or sore joints</div>
+              <div className="label" id="setup-injury">{word("injury_title")}</div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" aria-pressed={noInjury} onClick={chooseNoInjury} className="chip">
                   {noInjury && <Check className="text-accent-ink" />}
-                  None
+                  {word("injury_none")}
                 </button>
                 {INJURY_OPTIONS.map((flag) => {
                   const selected = injuryFlags.includes(flag);
@@ -204,25 +217,25 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                       className="chip"
                     >
                       {selected && <Check className="text-accent-ink" />}
-                      {sentenceCase(flag)}
+                      {word(JOINT_WORDS[flag])}
                     </button>
                   );
                 })}
               </div>
               {askInjury && (
                 <p role="alert" className="text-[13px] text-bad">
-                  Choose the joints that hurt, or None.
+                  {word("injury_ask")}
                 </p>
               )}
               <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -ml-3">
-                Use defaults for the rest
+                {word("use_defaults")}
               </button>
             </div>
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-2">
-                <div className="label">Where you train{workoutSetting === null && <NotSet />}</div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="label">{word("setting_title")}{workoutSetting === null && <NotSet />}</div>
+                <div className="grid gap-2 min-[480px]:grid-cols-2">
                   {SETTING_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -231,15 +244,15 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                       onClick={() => setWorkoutSetting(opt.id)}
                       className="chip h-auto py-2 text-center"
                     >
-                      {opt.label}
+                      {word(opt.id)}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div className="space-y-2">
-                <div className="label">Primary goal{fitnessGoal === null && <NotSet />}</div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="label">{word("goal_title")}{fitnessGoal === null && <NotSet />}</div>
+                <div className="grid gap-2 min-[480px]:grid-cols-2">
                   {GOAL_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
@@ -248,7 +261,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                       onClick={() => setFitnessGoal(opt.id)}
                       className="chip h-auto py-2 text-center"
                     >
-                      {opt.label}
+                      {word(opt.id)}
                     </button>
                   ))}
                 </div>
@@ -257,7 +270,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-2">
-                <div className="label">Coaching style{coachingTone === null && <NotSet />}</div>
+                <div className="label">{word("tone_title")}{coachingTone === null && <NotSet />}</div>
                 <div className="flex flex-col gap-2">
                   {TONE_OPTIONS.map((t) => (
                     <button
@@ -267,14 +280,14 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                       onClick={() => setCoachingTone(t.id)}
                       className="option"
                     >
-                      <span className="text-[13px] font-medium text-ink">{t.label}</span>
+                      <span className="text-[13px] font-medium text-ink">{word(t.id)}</span>
                     </button>
                   ))}
                 </div>
               </div>
 
               <div className="space-y-2">
-                <div className="label">Food preferences{dietPreference === null && <NotSet />}</div>
+                <div className="label">{word("diet_title")}{dietPreference === null && <NotSet />}</div>
                 <div className="flex flex-col gap-2">
                   {DIET_OPTIONS.map((d) => (
                     <button
@@ -284,7 +297,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                       onClick={() => setDietPreference(d.id)}
                       className="chip justify-start"
                     >
-                      {d.label}
+                      {word(d.id)}
                     </button>
                   ))}
                 </div>
@@ -301,7 +314,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                 disabled={busy}
                 className="btn btn-primary btn-lg flex-1"
               >
-                {busy ? "Saving profile" : "Open Spotter"}
+                {busy ? "Saving profile" : word("open_spotter")}
                 <ArrowRight />
               </button>
             </div>

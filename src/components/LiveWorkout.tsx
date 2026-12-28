@@ -5,6 +5,8 @@ import { Check, EyeOff, Info, Mic, PersonStanding, Play, RefreshCw, RotateCcw, S
 import { langTag } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
 import type { CueKey } from "@/lib/pose/rules";
+import { hasText, t, UI_ENGLISH, type UiKey } from "@/lib/uiText";
+import UiText from "@/components/UiText";
 
 // The parts laid around the camera during a set, on every screen size. The phone or laptop stands two to three
 // metres away, so the count and the correction are large, and everything to tap is at the bottom edge.
@@ -51,7 +53,7 @@ export function LiveTopBar({
   // The button that opened this screen is hidden now, so the keyboard and screen reader continue from here.
   useEffect(() => closeRef.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="flex items-center gap-2 px-2 py-0.5">
+    <div className="live-top flex items-center gap-2 px-2 py-0.5">
       <button ref={closeRef} type="button" onClick={onClose} className="btn btn-stage btn-square" aria-label="Stop camera">
         <X />
       </button>
@@ -69,67 +71,71 @@ export function LiveTopBar({
   );
 }
 
-/** Each cue in at most three words, for the colour band. The full sentence stays below it in the user's language. */
-const BAND_WORDS: Record<CueKey, string> = {
-  good_form: "Good form",
-  body_not_visible: "Cannot see you",
-  get_in_position: "Get in position",
-  turn_side_on: "Turn side-on",
-  squat_too_deep: "Not so deep",
-  squat_knee_protect: "Shallower squat",
-  squat_back_rounding: "Chest up",
-  pushup_hips_sagging: "Lift your hips",
-  pushup_hips_piking: "Lower your hips",
-  pushup_hands_position: "Hands under shoulders",
-  pushup_shoulder_depth: "Not so low",
-  surya_plank_sagging: "Hold your core",
-  surya_fold_bend_knees: "Bend knees slightly",
-  surya_knee_too_deep: "Bend knee less",
-  surya_arms_bent: "Arms straight up",
-  head_out_of_line: "Head in line",
-  desk_neck_forward: "Head back",
-  desk_slouching: "Sit tall",
-  desk_shoulders_uneven: "Level your shoulders",
-  desk_hand_raised: "Lower your hand",
-  desk_looking_up: "Lower your chin",
-  desk_looking_down: "Lift your head",
-  desk_head_turned: "Face forward",
-  desk_head_tilted: "Head straight",
-  desk_leaning_side: "Sit straight",
-};
-
-/** The form in one colour, sign and phrase, readable from across the room. */
-export function FormBand({ cueKey, paused }: { cueKey: CueKey; /** Words shown when the form is not being judged. */ paused: string | null }) {
+/** The form in one colour, sign and phrase, readable from across the room, with the English in small type below. */
+export function FormBand({
+  cueKey,
+  paused,
+  code,
+}: {
+  cueKey: CueKey;
+  /** Words shown when the form is not being judged. */
+  paused: UiKey | null;
+  code: string;
+}) {
+  const words = paused ?? cueKey;
   const unseen = cueKey === "body_not_visible";
   const tone = paused || unseen || cueKey === "get_in_position" || cueKey === "turn_side_on" ? "idle" : cueKey === "good_form" ? "ok" : "warn";
   const Icon = tone === "ok" ? Check : tone === "warn" ? TriangleAlert : unseen && !paused ? EyeOff : Info;
   return (
-    <div className="live-band" data-tone={tone}>
+    <div className="live-band" data-tone={tone} data-long={t(words, code).length > 16 || undefined}>
       <Icon aria-hidden="true" />
-      <span>{paused ?? BAND_WORDS[cueKey]}</span>
+      <span className="min-w-0">
+        <UiText k={words} code={code} />
+        {hasText(words, code) && (
+          <span lang="en" className="live-band-english">
+            {UI_ENGLISH[words]}
+          </span>
+        )}
+      </span>
     </div>
   );
 }
 
 /** The one number that matters from across the room: reps or seconds held, or the rest that is left. */
-export function LiveFigure({ label, value, goal }: { label: string; value: React.ReactNode; goal?: string }) {
+export function LiveFigure({
+  label,
+  value,
+  goal,
+  percent,
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  goal?: string;
+  /** How much of a timed hold is done, for the bar on a wide screen. */
+  percent?: number;
+}) {
   // Three characters ("120", "45s") need a smaller size to leave room for the words beside them.
   const long = typeof value !== "number" || value > 99;
   return (
     <div className="shrink-0 text-stage-ink">
-      <div className="text-sm leading-4 text-stage-ink-2">
+      <div className="live-label text-sm leading-4 text-stage-ink-2">
         {label}
-        {goal && ` of ${goal}`}
+        {goal && ` / ${goal}`}
       </div>
       <div className="live-count figure" data-long={long || undefined}>
         {value}
       </div>
+      {percent !== undefined && (
+        <div className="live-progress" aria-hidden="true">
+          <div style={{ width: `${Math.min(100, percent)}%` }} />
+        </div>
+      )}
     </div>
   );
 }
 
 /** A small action under the picture: a sign with its word below, tall enough for a thumb. */
-function LiveAction({ icon, word, ...button }: { icon: React.ReactNode; word: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+function LiveAction({ icon, word, ...button }: { icon: React.ReactNode; word: React.ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" {...button} className="btn btn-stage live-action h-14 w-[60px] shrink-0 flex-col gap-1 px-0 text-xs data-[live=true]:bg-accent-ink">
       {icon}
@@ -139,6 +145,8 @@ function LiveAction({ icon, word, ...button }: { icon: React.ReactNode; word: st
 }
 
 export interface LivePanelProps {
+  /** The chosen language, for the words on the buttons. */
+  code: string;
   starting: boolean;
   /** The large count, or the rest timer. */
   figure: React.ReactNode;
@@ -166,8 +174,8 @@ export interface LivePanelProps {
   transcribing: boolean;
   onMic: () => void;
   onDiscardRecording: () => void;
-  /** What would be lost by leaving now, for example "8 reps". Null when nothing would be. */
-  leaving: string | null;
+  /** The question that names what would be lost by leaving now. Null when nothing would be. */
+  leaving: { ask: UiKey; n: number } | null;
   onSaveAndLeave: () => void;
   onLeave: () => void;
   onStay: () => void;
@@ -176,19 +184,20 @@ export interface LivePanelProps {
 }
 
 export function LivePanel(p: LivePanelProps) {
+  const word = (k: UiKey, n?: number) => <UiText k={k} code={p.code} n={n} />;
   if (p.leaving) {
     return (
       <div role="alertdialog" aria-label="Save this set?" onKeyDown={(e) => e.key === "Escape" && p.onStay()} className="space-y-3 px-4 pb-4 pt-3">
-        <p className="text-xl leading-7 text-stage-ink">Save {p.leaving} before you stop?</p>
+        <p className="text-xl leading-7 text-stage-ink">{word(p.leaving.ask, p.leaving.n)}</p>
         <button type="button" autoFocus onClick={p.onSaveAndLeave} disabled={p.saving} className="btn btn-live h-14 w-full text-base">
-          {p.saving ? "Saving set" : "Save and stop"}
+          {word(p.saving ? "saving_set" : "save_and_stop")}
         </button>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={p.onStay} className="btn btn-stage btn-lg">
-            Keep going
+            {word("keep_going")}
           </button>
           <button type="button" onClick={p.onLeave} disabled={p.saving} className="btn btn-stage btn-lg">
-            Stop without saving
+            {word("stop_without_saving")}
           </button>
         </div>
       </div>
@@ -197,15 +206,15 @@ export function LivePanel(p: LivePanelProps) {
 
   const showCue = p.cue !== null && !p.recording && !p.transcribing && !p.starting && !p.resting && !p.notice;
   const text = p.recording
-    ? "Listening. Tap the square to send."
+    ? word("speak_listening")
     : p.transcribing
     ? "Reading what you said"
     : p.starting
-    ? "Starting camera"
+    ? word("band_starting")
     : p.notice ?? (p.resting ? "Rest. Your next rep starts a new set." : p.status);
 
   return (
-    <div className="flex flex-col gap-2 px-4 pb-3 pt-2">
+    <div className="live-panel flex flex-col gap-2 px-4 pb-3 pt-2">
       {/* The height is held, so the picture and the buttons do not move when the wording changes. */}
       <div className="live-read flex items-center gap-4">
         {p.figure}
@@ -230,37 +239,37 @@ export function LivePanel(p: LivePanelProps) {
       </p>
       {p.messages}
 
-      <div className="flex gap-2">
+      <div className="live-actions flex gap-2">
         {p.recording ? (
           <button type="button" onClick={p.onDiscardRecording} className="btn btn-stage h-14 min-w-0 flex-1 text-base">
             Discard recording
           </button>
         ) : p.resting ? (
-          <button type="button" onClick={p.onSkipRest} className="btn btn-live h-14 min-w-0 flex-1 text-base">
-            Skip rest
+          <button type="button" onClick={p.onSkipRest} className="btn btn-live live-main h-14 min-w-0 flex-1 text-base">
+            {word("skip_rest")}
           </button>
         ) : (
-          <button type="button" onClick={p.onSave} disabled={p.saving || p.starting} className="btn btn-live h-14 min-w-0 flex-1 px-2 text-base">
-            {p.saving ? "Saving set" : "Save set"}
+          <button type="button" onClick={p.onSave} disabled={p.saving || p.starting} className="btn btn-live live-main h-14 min-w-0 flex-1 px-2 text-base">
+            {word(p.saving ? "saving_set" : "save_set")}
           </button>
         )}
         {!p.recording && (
           <>
-            <LiveAction icon={<PersonStanding />} word={p.checking ? "Wait" : "Form"} aria-label={p.checking ? "Checking" : "Check form"} onClick={p.onCheckForm} disabled={p.checking || p.starting} />
-            <LiveAction icon={<RotateCcw />} word="Reset" aria-label="Reset count" onClick={p.onReset} disabled={p.starting} />
+            <LiveAction icon={<PersonStanding />} word={word(p.checking ? "wait" : "form")} aria-label={p.checking ? "Checking" : "Check form"} onClick={p.onCheckForm} disabled={p.checking || p.starting} />
+            <LiveAction icon={<RotateCcw />} word={word("reset")} aria-label="Reset count" onClick={p.onReset} disabled={p.starting} />
           </>
         )}
         <LiveAction
           icon={p.recording ? <Square /> : <Mic />}
-          word={p.recording ? "Send" : "Speak"}
+          word={word(p.recording ? "send" : "speak")}
           aria-label={p.recording ? "Stop recording and send" : "Speak to your spotter"}
           data-live={p.recording}
           onClick={p.onMic}
           disabled={p.transcribing}
         />
       </div>
-      <button type="button" onClick={p.onStop} className="btn btn-stage btn-lg hidden w-full lg:inline-flex">
-        Stop camera
+      <button type="button" onClick={p.onStop} className="btn btn-stage btn-lg live-stop hidden w-full lg:inline-flex">
+        {word("stop_camera")}
       </button>
       {p.callsLeft !== null && p.callsLeft <= 3 && (
         <p className="text-[13px] text-stage-ink-2">
