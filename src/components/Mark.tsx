@@ -18,12 +18,13 @@ export function Mark({ size = 24 }: { size?: 24 | 32 }) {
 /**
  * The logo is the home link on every screen. "/" is the landing page when signed out and the
  * Spotter dashboard when signed in; `onClick` lets a screen that already lives at "/" reset itself.
+ * `nameClass` can hide the name where a narrow screen needs the room; the tile stays.
  */
-export function Wordmark({ onClick }: { onClick?: () => void }) {
+export function Wordmark({ onClick, nameClass = "" }: { onClick?: () => void; nameClass?: string }) {
   return (
-    <Link href="/" onClick={onClick} aria-label="MudraCoach home" className="flex items-center gap-2 rounded-md">
+    <Link href="/" onClick={onClick} aria-label="MudraCoach home" className="flex min-h-11 shrink-0 items-center gap-2 rounded-md lg:min-h-0">
       <Mark />
-      <span className="text-base font-semibold leading-none text-ink">MudraCoach</span>
+      <span className={`text-base font-semibold leading-none text-ink ${nameClass}`}>MudraCoach</span>
     </Link>
   );
 }

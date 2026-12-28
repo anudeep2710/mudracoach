@@ -54,7 +54,9 @@ export function LiveTopBar({
       <button ref={closeRef} type="button" onClick={onClose} className="btn btn-stage btn-square" aria-label="Stop camera">
         <X />
       </button>
-      <h2 className="min-w-0 flex-1 truncate text-base font-medium text-stage-ink">{title}</h2>
+      <div className="min-w-0 flex-1">
+        <h2 className="live-title line-clamp-2 text-sm font-medium leading-[18px] text-stage-ink">{title}</h2>
+      </div>
       {language}
       <button type="button" onClick={onToggleRepSound} className="btn btn-stage btn-square" aria-pressed={repSound} aria-label="Rep sound">
         {repSound ? <Volume2 /> : <VolumeX />}
@@ -82,7 +84,7 @@ export function LiveFigure({ label, value, goal }: { label: string; value: React
 /** A small action under the picture: a sign with its word below, tall enough for a thumb. */
 function LiveAction({ icon, word, ...button }: { icon: React.ReactNode; word: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button type="button" {...button} className="btn btn-stage h-14 w-[60px] shrink-0 flex-col gap-1 px-0 text-xs data-[live=true]:bg-accent-ink">
+    <button type="button" {...button} className="btn btn-stage live-action h-14 w-[60px] shrink-0 flex-col gap-1 px-0 text-xs data-[live=true]:bg-accent-ink">
       {icon}
       <span>{word}</span>
     </button>

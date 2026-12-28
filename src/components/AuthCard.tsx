@@ -203,7 +203,7 @@ export default function AuthCard({
               type="button"
               onClick={() => setShowPassword((shown) => !shown)}
               aria-pressed={showPassword}
-              className="rounded-sm text-[13px] text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-ink"
+              className="-my-3 rounded-sm py-3 pl-4 text-[13px] text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-ink"
             >
               {showPassword ? "Hide" : "Show"}
             </button>

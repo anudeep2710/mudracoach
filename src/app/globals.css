@@ -88,6 +88,24 @@ body {
   height: 20px;
 }
 
+/* A phone held sideways has little height, so the bars get thinner and the top one scrolls away. */
+@media (max-height: 480px) and (max-width: 1023.98px) {
+  .tabbar {
+    padding-top: 0;
+  }
+  .tabbar > button {
+    min-height: 44px;
+    flex-direction: row;
+    gap: 8px;
+  }
+  .tabbar > button > span[aria-hidden] {
+    top: 0;
+  }
+  header.app-chrome {
+    position: relative;
+  }
+}
+
 @layer components {
   /* Type roles */
   .page-title {
@@ -510,6 +528,7 @@ body:has([data-live-workout]) .app-notice:not([data-kind="error"]) {
   margin: 0;
   z-index: 50;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
@@ -517,6 +536,19 @@ body:has([data-live-workout]) .app-notice:not([data-kind="error"]) {
   position: relative;
   min-height: 0;
   min-width: 0;
+}
+/* Narrow controls: the exercise name has no room, so only screen readers get it, and the small buttons shrink. */
+@media (max-width: 359px), (orientation: landscape) and (max-width: 819px) {
+  .live-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .btn.live-action {
+    width: 52px;
+  }
 }
 @media (orientation: landscape) {
   .live-stage {

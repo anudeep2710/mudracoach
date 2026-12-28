@@ -256,9 +256,9 @@ export default function AppShell({
 
       {/* Mobile top bar */}
       <header className="app-chrome sticky top-0 z-30 flex min-h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-2 border-b border-line bg-page px-4 pt-[env(safe-area-inset-top)] lg:hidden">
-        <Wordmark onClick={() => onTabChange("spotter")} />
+        <Wordmark onClick={() => onTabChange("spotter")} nameClass={isAdmin ? "max-[479px]:hidden" : "max-[379px]:hidden"} />
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 [&_.btn]:whitespace-nowrap">
           {aiCallsLeft !== null && (
             <button
               type="button"

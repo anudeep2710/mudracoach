@@ -189,6 +189,7 @@ export default function LandingPage({
       <header className="sticky top-0 z-30 border-b border-line bg-page/95 pt-[env(safe-area-inset-top)] backdrop-blur-xs">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
           <Wordmark
+            nameClass="max-[339px]:hidden"
             onClick={() => {
               onClearError(); // also ends the "session expired" state, so home really is home
               window.scrollTo({ top: 0 });
@@ -196,23 +197,24 @@ export default function LandingPage({
           />
 
           <nav className="hidden items-center gap-7 text-sm text-ink-2 md:flex" aria-label="On this page">
-            <a href="#how-it-works" className="rounded-sm transition-colors duration-150 hover:text-ink">
+            <a href="#how-it-works" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
               How it works
             </a>
-            <a href="#movements" className="rounded-sm transition-colors duration-150 hover:text-ink">
+            <a href="#movements" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
               Movements
             </a>
-            <a href="#languages" className="rounded-sm transition-colors duration-150 hover:text-ink">
+            <a href="#languages" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
               Languages
             </a>
           </nav>
 
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => openForm("signin")} className="btn btn-ghost btn-sm">
+            <button type="button" onClick={() => openForm("signin")} className="btn btn-ghost btn-sm whitespace-nowrap">
               Sign in
             </button>
-            <button type="button" onClick={() => openForm("signup")} className="btn btn-primary btn-sm">
-              Create account
+            <button type="button" onClick={() => openForm("signup")} className="btn btn-primary btn-sm whitespace-nowrap">
+              <span className="max-[399px]:hidden">Create account</span>
+              <span className="min-[400px]:hidden">Sign up</span>
             </button>
           </div>
         </div>

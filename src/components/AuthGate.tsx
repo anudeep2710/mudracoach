@@ -100,11 +100,11 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
       <div className="card enter w-full max-w-xl space-y-6 rounded-2xl p-6 sm:p-8">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <Wordmark />
-            <span className="meta">Step {step} of 2</span>
+            <Wordmark nameClass="max-sm:hidden" />
+            <span className="meta whitespace-nowrap">Step {step} of 2</span>
           </div>
           {step === 1 && (
-            <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -mr-3">
+            <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -mr-3 whitespace-nowrap">
               Use defaults
             </button>
           )}

@@ -555,7 +555,7 @@ export default function SpotterWorkspace({
           </p>
         </div>
 
-        <div className="seg no-scrollbar w-full sm:w-auto [&>button]:whitespace-nowrap max-sm:flex-nowrap max-sm:justify-between max-sm:overflow-x-auto max-sm:[&>button]:px-2" role="group" aria-label="Exercise">
+        <div className="seg no-scrollbar w-full sm:w-auto sm:shrink-0 sm:flex-nowrap [&>button]:whitespace-nowrap max-sm:flex-nowrap max-sm:justify-between max-sm:overflow-x-auto max-sm:[&>button]:px-2 max-[389px]:grid max-[389px]:grid-cols-2" role="group" aria-label="Exercise">
           {EXERCISES.map((ex) => (
             <button key={ex} type="button" aria-pressed={ex === exercise} onClick={() => onExerciseChange(ex)}>
               {sentenceCase(ex)}
@@ -658,8 +658,9 @@ export default function SpotterWorkspace({
                 </div>
               </div>
 
-              <div className="pointer-events-auto flex items-center gap-2">
-                <VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />
+              <div className="pointer-events-auto flex shrink-0 items-center gap-2 [&_button]:whitespace-nowrap">
+                {/* On a small screen the page header has the language, and the full-screen set has its own. */}
+                {!smallScreen && <VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />}
                 <button
                   type="button"
                   onClick={onToggleRepSound}
