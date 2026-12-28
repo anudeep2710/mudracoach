@@ -66,3 +66,11 @@ export function sayRepNumber(reps: number, languageCode: string, onFail: () => v
   });
   return true;
 }
+
+/**
+ * Which wording a live correction is spoken in. Groq's line (null when there is none) is spoken when the browser
+ * has a free voice for the language, or when no recorded sentence exists. Otherwise null: speak the recorded one.
+ */
+export function wordingToSpeak(groqLine: string | null, hasFreeVoice: boolean, hasClip: boolean): string | null {
+  return hasFreeVoice || !hasClip ? groqLine : null;
+}

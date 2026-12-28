@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { voiceForLanguage } from "@/lib/browserVoice";
-import { clipSource, clipUrlFor, clipUrlForText, loadClips, sayRepNumber, stopRepNumber } from "@/lib/voiceClips";
+import { clipSource, clipUrlFor, clipUrlForText, loadClips, sayRepNumber, stopRepNumber, wordingToSpeak } from "@/lib/voiceClips";
 import { cleanLines, cuesFor, sharedCue, type Lines } from "@/lib/coachLines";
 import { condenseDocumentText } from "@/lib/docCondense";
 import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
@@ -1191,7 +1191,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       const code = languageRef.current.code;
       const freeVoice =
         typeof window !== "undefined" && "speechSynthesis" in window && voiceForLanguage(window.speechSynthesis.getVoices(), code) !== null;
-      const line = freeVoice || !clipUrlFor(pose.cueKey, code) ? groqLine(pose.cueKey) : null;
+      const line = wordingToSpeak(groqLine(pose.cueKey), freeVoice, Boolean(clipUrlFor(pose.cueKey, code)));
       speakAuto(line ?? cueTextFor(pose.cueKey, languageRef.current.code), languageRef.current.code, { cueKey: pose.cueKey, ...(line ? { wordedBy: "groq" as const } : {}) });
     },
     [groqLine, speakAuto]

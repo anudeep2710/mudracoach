@@ -459,7 +459,7 @@ export default function SpotterWorkspace({
       : source.state === "writing"
       ? "Groq is writing your warnings"
       : byGroq === false || source.state !== "groq"
-      ? "Ready-made sentence · Sarvam Bulbul voice"
+      ? "Ready-made sentence · voice recorded with Sarvam Bulbul"
       : "Groq's warnings are ready";
   const voiceCredit = coach.voiceCue && !coach.voiceCue.auto && !coach.voiceCue.wordedBy ? null : credit(coach.voiceCue ? coach.voiceCue.wordedBy === "groq" : null);
   const screenCredit = credit(coach.isGroqLine(shownCue) || (liveTip !== null && coach.voiceCue?.wordedBy === "groq") ? true : stillWrong ? false : null);
