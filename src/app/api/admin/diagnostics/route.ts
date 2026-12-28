@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isEncryptionConfigured } from "@/lib/cryptoBox";
 import { checkDbHealth } from "@/lib/db";
+import { isGroqConfigured } from "@/lib/groq";
 import { handle, requireStepUp } from "@/lib/http";
 import { getRepository } from "@/lib/repository";
 import { getSarvamKey } from "@/lib/sarvam";
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       adminEmail: admin.email,
       stepUpUntil: until,
-      health: { ...health, sarvamConfigured: getSarvamKey() !== null, encryptionConfigured: isEncryptionConfigured() },
+      health: { ...health, sarvamConfigured: getSarvamKey() !== null, groqConfigured: isGroqConfigured(), encryptionConfigured: isEncryptionConfigured() },
       quotaConfig: QUOTA_CONFIG,
       usage,
       auditLogs,

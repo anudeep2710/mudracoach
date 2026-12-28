@@ -2,13 +2,35 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Mic, PersonStanding, Play, RefreshCw, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { langTag } from "@/lib/format";
+import { INDIAN_LANGUAGES } from "@/lib/languages";
 
 // The parts laid over and around the camera when a set is done on a phone. The phone stands two to three
 // metres away, so the count and the correction are large, and everything to tap is at the bottom edge.
 // Nothing is laid over the picture: the user has to see their whole body in it.
 
+/** Changes the coaching language without leaving the set. A native list, so it works over a full-screen picture. */
+export function VoiceLanguageSelect({ value, onChange }: { value: string; onChange: (code: string) => void }) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="btn btn-stage btn-sm native max-w-28 px-2"
+      aria-label="Coaching language"
+      title="Coaching language"
+    >
+      {INDIAN_LANGUAGES.map((lang) => (
+        <option key={lang.code} value={lang.code} lang={langTag(lang.code)}>
+          {lang.nativeName}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function LiveTopBar({
   title,
+  language,
   repSound,
   onToggleRepSound,
   canFlip,
@@ -16,6 +38,8 @@ export function LiveTopBar({
   onClose,
 }: {
   title: string;
+  /** The language picker. */
+  language: React.ReactNode;
   repSound: boolean;
   onToggleRepSound: () => void;
   canFlip: boolean;
@@ -31,6 +55,7 @@ export function LiveTopBar({
         <X />
       </button>
       <h2 className="min-w-0 flex-1 truncate text-base font-medium text-stage-ink">{title}</h2>
+      {language}
       <button type="button" onClick={onToggleRepSound} className="btn btn-stage btn-square" aria-pressed={repSound} aria-label="Rep sound">
         {repSound ? <Volume2 /> : <VolumeX />}
       </button>
@@ -72,6 +97,8 @@ export interface LivePanelProps {
   notice: string | null;
   tone: string;
   status: string;
+  /** The language `status` is written in. */
+  statusLang: string;
   /** The coach's last spoken line, in the user's language. */
   cue: string | null;
   cueLang: string;
@@ -143,7 +170,7 @@ export function LivePanel(p: LivePanelProps) {
         ) : (
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <span className="dot mt-1.5 size-3 shrink-0" data-tone={p.recording ? "stage-bad" : p.notice ? "stage-ok" : p.starting || p.resting ? "stage-idle" : p.tone} />
-            <p className="line-clamp-3 text-lg leading-6 text-stage-ink">{text}</p>
+            <p lang={text === p.status ? p.statusLang : undefined} className="native line-clamp-3 text-lg leading-6 text-stage-ink">{text}</p>
           </div>
         )}
       </div>

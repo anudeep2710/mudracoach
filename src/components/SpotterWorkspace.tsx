@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Camera, Mic, Play, RefreshCw, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
-import { LiveFigure, LivePanel, LiveTopBar, RestCountdown } from "@/components/LiveWorkout";
+import { LiveFigure, LivePanel, LiveTopBar, RestCountdown, VoiceLanguageSelect } from "@/components/LiveWorkout";
 import DailyTargetBar from "@/components/DailyTargetBar";
 import RestTimer from "@/components/RestTimer";
 import TodayPanel from "@/components/TodayPanel";
@@ -12,7 +12,8 @@ import * as api from "@/lib/api";
 import { langTag, lowerList, sentenceCase } from "@/lib/format";
 import type { IndianLanguage } from "@/lib/languages";
 import type { OutdoorNow } from "@/lib/outdoor";
-import { EXERCISES, type ExerciseName } from "@/lib/pose/rules";
+import { cueTextFor } from "@/lib/pose/cueText";
+import { EXERCISES, FRONT_ADVISORY, type CueKey, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
 import { SMALL_SCREEN, useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWakeLock } from "@/hooks/useWakeLock";
@@ -37,6 +38,7 @@ interface SpotterWorkspaceProps {
   user: UserProfile;
   quota: UserQuota | null;
   language: IndianLanguage;
+  onLanguageChange: (code: string) => void;
   exercise: ExerciseName;
   onExerciseChange: (ex: ExerciseName) => void;
   engine: UsePoseEngineResult;
@@ -50,10 +52,24 @@ interface SpotterWorkspaceProps {
   onOpenScan: (scan: DocumentScan) => void;
 }
 
+/** A line of text that changes several times a second cannot be read, so a new one must first last this long. */
+const STEADY_MS = { still: 350, moving: 150 };
+
+function useSteadyCue(cueKey: CueKey, exercise: ExerciseName): CueKey {
+  const [shown, setShown] = useState({ cueKey, exercise });
+  const waitMs = exercise === "Desk Posture" ? STEADY_MS.still : STEADY_MS.moving;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown({ cueKey, exercise }), waitMs);
+    return () => window.clearTimeout(timer);
+  }, [cueKey, exercise, waitMs]);
+  return shown.exercise === exercise ? shown.cueKey : cueKey;
+}
+
 export default function SpotterWorkspace({
   user,
   quota,
   language,
+  onLanguageChange,
   exercise,
   onExerciseChange,
   engine,
@@ -97,13 +113,27 @@ export default function SpotterWorkspace({
   const isDesk = exercise === "Desk Posture";
   const nativeLang = langTag(language.code);
 
-  const status = !telemetry.tracked
-    ? { tone: "stage-idle", label: telemetry.formHint || "Step into the frame" }
-    : telemetry.status === "alert"
-    ? { tone: "stage-bad", label: telemetry.formHint || "Stop and adjust" }
-    : telemetry.status === "drift"
-    ? { tone: "stage-warn", label: telemetry.formHint || "Adjust alignment" }
-    : { tone: "stage-ok", label: "Form looks steady" };
+  // In the user's language. The English line behind it carries the numbers.
+  const shownCue = useSteadyCue(telemetry.cueKey, telemetry.exercise);
+  const status = {
+    tone:
+      shownCue === "good_form" || shownCue === "get_in_position"
+        ? "stage-ok"
+        : shownCue === "body_not_visible" || shownCue === "turn_side_on"
+        ? "stage-idle"
+        : telemetry.cueKey === shownCue && telemetry.status === "alert"
+        ? "stage-bad"
+        : "stage-warn",
+    label: telemetry.source === "live" ? coach.warningText(shownCue) : cueTextFor(shownCue, language.code),
+    detail: telemetry.formHint,
+  };
+
+  // Facing the camera, the reminder is the same request the spotter makes elsewhere, so it has a translation.
+  const advisory = !telemetry.advisory
+    ? null
+    : telemetry.advisory === FRONT_ADVISORY
+    ? { text: cueTextFor("turn_side_on", language.code), lang: nativeLang }
+    : { text: telemetry.advisory, lang: undefined };
 
   const metrics = [
     { label: telemetry.primaryMetricLabel, value: telemetry.primaryMetricValue },
@@ -256,7 +286,9 @@ export default function SpotterWorkspace({
     if (savingSetRef.current) return;
     savingSetRef.current = true;
     try {
-      if (await coach.saveSession(engine.getSnapshot())) {
+      const pose = engine.getSnapshot();
+      if (await coach.saveSession(pose)) {
+        void coach.finishSet(pose);
         engine.resetCounter();
         startRest();
       }
@@ -269,6 +301,7 @@ export default function SpotterWorkspace({
   const autoSaveSet = async () => {
     const pose = engine.getSnapshot();
     savingSetRef.current = true;
+    void coach.finishSet(pose);
     engine.resetCounter();
     startRest();
     try {
@@ -319,6 +352,7 @@ export default function SpotterWorkspace({
   }, [exercise, engine.source]);
 
   const resetCount = () => {
+    coach.dropSet();
     engine.resetCounter();
     setHoldSaved(false);
   };
@@ -349,7 +383,8 @@ export default function SpotterWorkspace({
   }, [coach.voiceCue]);
   // Out of view, getting back in view matters more than a correction. A reply the user asked for always shows.
   const stillWrong = telemetry.tracked && telemetry.status !== "good";
-  const liveTip = coach.voiceCue && tipFresh && (!coach.voiceCue.auto || stillWrong) ? coach.voiceCue.text : null;
+  const sameFault = !coach.voiceCue?.cueKey || coach.voiceCue.cueKey === telemetry.cueKey;
+  const liveTip = coach.voiceCue && tipFresh && (!coach.voiceCue.auto || (stillWrong && sameFault)) ? coach.voiceCue.text : null;
   const stopRequested = () => {
     if (liveCount > 0 && !(isDesk && holdSaved)) setConfirmLeave(true);
     else engine.stopCamera();
@@ -369,6 +404,21 @@ export default function SpotterWorkspace({
     setRestDone(true);
     if (repSound) playRepChime();
   };
+
+  const source = coach.warningSource;
+  /** Who wrote the sentence on screen, or what is being prepared when none is. */
+  const credit = (byGroq: boolean | null) =>
+    byGroq === true
+      ? "Groq + Sarvam 105B"
+      : engine.source !== "live"
+      ? null
+      : source.state === "writing"
+      ? "Groq is writing your warnings"
+      : byGroq === false || source.state !== "groq"
+      ? "Ready-made sentence"
+      : "Groq's warnings are ready";
+  const voiceCredit = coach.voiceCue && !coach.voiceCue.auto && !coach.voiceCue.wordedBy ? null : credit(coach.voiceCue ? coach.voiceCue.wordedBy === "groq" : null);
+  const screenCredit = credit(coach.isGroqLine(shownCue) || (liveTip !== null && coach.voiceCue?.wordedBy === "groq") ? true : stillWrong ? false : null);
 
   const setMessages = (
     <div role="status" className={`space-y-2 empty:hidden ${immersive ? "text-base text-stage-ink-2" : "text-[13px] text-ink-2"}`}>
@@ -488,10 +538,7 @@ export default function SpotterWorkspace({
     : null;
 
   const cueText =
-    coach.voiceCue?.text ||
-    (telemetry.tracked && telemetry.formHint
-      ? telemetry.formHint
-      : `Tap Check form or speak in ${language.name} for a cue`);
+    coach.voiceCue?.text || `Tap Check form or speak in ${language.name} for a cue`;
 
   return (
     <div className="flex flex-col gap-6 max-lg:gap-4" data-live-workout={immersive || undefined}>
@@ -530,6 +577,7 @@ export default function SpotterWorkspace({
                 title={sentenceCase(exercise)}
                 repSound={repSound}
                 onToggleRepSound={onToggleRepSound}
+                language={<VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />}
                 canFlip={engine.camera === "on"}
                 onFlip={() => void engine.toggleFacing()}
                 onClose={stopRequested}
@@ -553,13 +601,15 @@ export default function SpotterWorkspace({
                 notice={coach.notice && coach.notice.kind !== "error" ? coach.notice.text : null}
                 tone={status.tone}
                 status={status.label}
+                statusLang={nativeLang}
                 cue={liveTip}
                 cueLang={nativeLang}
                 onReplay={() => void coach.replayCue()}
                 messages={
                   <>
-                    {telemetry.advisory && <p className="text-base text-stage-ink-2">{telemetry.advisory}</p>}
+                    {advisory && <p lang={advisory.lang} className="native text-base text-stage-ink-2">{advisory.text}</p>}
                     {micError && <p role="alert" className="text-base text-stage-ink-2">{micError}</p>}
+                    {screenCredit && <p className="text-sm text-stage-ink-2">{screenCredit}</p>}
                     {setMessages}
                     {unsavedNotice}
                   </>
@@ -602,13 +652,14 @@ export default function SpotterWorkspace({
                   </span>
                 </div>
 
-                <div className="flex min-h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 py-1 text-[13px] text-stage-ink">
+                <div title={status.detail} className="flex min-h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 py-1 text-[13px] text-stage-ink">
                   <span className="dot" data-tone={status.tone} />
-                  <span className="max-w-44 truncate sm:max-w-80 sm:whitespace-normal">{status.label}</span>
+                  <span lang={nativeLang} className="native max-w-44 truncate sm:max-w-80 sm:whitespace-normal">{status.label}</span>
                 </div>
               </div>
 
               <div className="pointer-events-auto flex items-center gap-2">
+                <VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />
                 <button
                   type="button"
                   onClick={onToggleRepSound}
@@ -657,6 +708,7 @@ export default function SpotterWorkspace({
                   <Volume2 />
                   <span>
                     Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
+                    {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
                   </span>
                 </div>
                 <p
@@ -702,6 +754,7 @@ export default function SpotterWorkspace({
                 <Volume2 className="size-3.5" />
                 <span>
                   Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
+                  {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
                 </span>
               </div>
               <p lang={coach.voiceCue?.text ? nativeLang : undefined} className="native mt-1 text-sm text-ink">
@@ -721,10 +774,10 @@ export default function SpotterWorkspace({
 
           {!smallScreen && cameraProblem}
 
-          {telemetry.advisory && (
+          {advisory && (
             <p className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
               <span className="dot mt-1.5" data-tone="warn" />
-              <span>{telemetry.advisory}</span>
+              <span lang={advisory.lang} className="native">{advisory.text}</span>
             </p>
           )}
 

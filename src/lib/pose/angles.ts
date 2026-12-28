@@ -172,6 +172,30 @@ export interface PoseMetrics {
   legDrop: number | null;
   /** Shoulder width seen by the camera against torso length: near 0 side-on, about 0.7 facing the camera. */
   facing: number | null;
+  /** True facing the camera, false side-on. Told from the shoulders and ears alone, so it also works at a desk. */
+  frontOn: boolean | null;
+  /** True when the ear is behind the shoulder: `neckLean` is then a head thrown back, not one pushed forward. */
+  headBack: boolean | null;
+  /** How far the face points up (+) or down (-), in degrees. Looking straight ahead reads about -10. */
+  headPitch: number | null;
+  /** Facing the camera: how far the ears are from level. Null side-on. */
+  headTilt: number | null;
+  /** Facing the camera: nose off the middle of the ears, against their distance. 0 = straight, 0.5 = about 35 degrees. */
+  headTurn: number | null;
+  /** Facing the camera: how far the shoulders are from level, in degrees. Null side-on. */
+  shoulderTilt: number | null;
+  /** Middle of the hips -> middle of the shoulders against vertical, only with both hips in the picture. */
+  sideLean: number | null;
+  /** True when either hand is held up: wrist clearly above its elbow. */
+  handRaised: boolean | null;
+  /** Hand higher than the ear, on `side`. */
+  handAboveHead: boolean | null;
+  /** Wrist -> shoulder against vertical. In a pushup, 0 = hand right under the shoulder. */
+  armLean: number | null;
+  /** Hip-shoulder-ear on `side`. 180 = head in line with the back. */
+  neckBend: number | null;
+  /** False when the head or a shoulder is cut off by the edge of the picture. */
+  headInFrame: boolean | null;
 }
 
 export const EMPTY_METRICS: PoseMetrics = {
@@ -192,7 +216,33 @@ export const EMPTY_METRICS: PoseMetrics = {
   torsoLength: null,
   legDrop: null,
   facing: null,
+  frontOn: null,
+  headBack: null,
+  headPitch: null,
+  headTilt: null,
+  headTurn: null,
+  shoulderTilt: null,
+  sideLean: null,
+  handRaised: null,
+  handAboveHead: null,
+  armLean: null,
+  neckBend: null,
+  headInFrame: null,
 };
+
+/**
+ * Shoulder width against the distance from shoulders to ears. Above this the user faces the camera: webcam
+ * footage read 1.3 to 2.3 facing it and up to 1.1 side-on or turning.
+ */
+const FRONT_SHOULDERS = 1.2;
+/** A stretched neck lowers that number, so narrower shoulders still count when both ears are clearly apart. */
+const FRONT_SHOULDERS_WITH_EARS = 0.8;
+const FRONT_EARS = 0.4;
+/** A nose sticks out from the line between the ears by about this share of the distance between them. */
+const NOSE_DEPTH = 0.73;
+/** A hand is up when the wrist is this far above the elbow, measured in shoulder-to-ear distances. */
+const HAND_UP = 0.5;
+
 
 /** The hips lead the squat count, so they must be seen clearly, not just possibly. */
 const MIN_HIP_VISIBILITY = 0.5;
@@ -205,6 +255,74 @@ function inFrame(lm: PoseLandmark | undefined): boolean {
 function vis(lm: PoseLandmark | undefined): number {
   if (!lm) return 0;
   return typeof lm.visibility === "number" ? lm.visibility : 1;
+}
+
+function middle(a: Point | null, b: Point | null): Point | null {
+  return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null;
+}
+
+type HeadMetrics = Pick<
+  PoseMetrics,
+  "frontOn" | "headBack" | "headPitch" | "headTilt" | "headTurn" | "shoulderTilt" | "sideLean" | "handRaised" | "headInFrame"
+>;
+
+/** What can be told from the head, shoulders and hands alone. `pt` returns null for a joint that is not seen. */
+function headMetrics(landmarks: readonly PoseLandmark[], pt: (index: number) => Point | null, left: boolean): HeadMetrics {
+  const ls = pt(LM.leftShoulder);
+  const rs = pt(LM.rightShoulder);
+  const le = pt(LM.leftEar);
+  const re = pt(LM.rightEar);
+  const nose = pt(LM.nose);
+  const shoulder = left ? ls : rs;
+  const ear = left ? le : re;
+  const shoulders = middle(ls, rs);
+  const ears = middle(le, re);
+  const neck = shoulders && ears ? Math.hypot(ears.x - shoulders.x, ears.y - shoulders.y) : null;
+  const wide = ls && rs && neck && neck > 1e-6 ? Math.abs(ls.x - rs.x) / neck : null;
+  const earsApart = le && re && neck && neck > 1e-6 ? Math.hypot(le.x - re.x, le.y - re.y) / neck : 0;
+  const frontOn = wide === null ? null : wide > FRONT_SHOULDERS || (wide > FRONT_SHOULDERS_WITH_EARS && earsApart > FRONT_EARS);
+  const front = frontOn === true;
+  const degrees = (rad: number) => round1((rad * 180) / Math.PI);
+  /** 0 = level, whichever way round the two points are. */
+  const offLevel = (a: Point, b: Point) => degrees(Math.atan2(Math.abs(a.y - b.y), Math.abs(a.x - b.x)));
+
+  let headPitch: number | null = null;
+  let headTilt: number | null = null;
+  let headTurn: number | null = null;
+  if (front && le && re && ears && nose) {
+    const width = Math.hypot(le.x - re.x, le.y - re.y);
+    if (width > 1e-6) {
+      headTurn = Math.round((Math.abs(nose.x - ears.x) / width) * 100) / 100;
+      headTilt = offLevel(le, re);
+      headPitch = degrees(Math.asin(Math.min(1, Math.max(-1, (ears.y - nose.y) / (width * NOSE_DEPTH)))));
+    }
+  } else if (!front && ear && nose && Math.abs(nose.x - ear.x) > 1e-6) {
+    headPitch = degrees(Math.atan2(ear.y - nose.y, Math.abs(nose.x - ear.x)));
+  }
+
+  const scale = neck ?? (shoulder && ear ? Math.hypot(ear.x - shoulder.x, ear.y - shoulder.y) : null);
+  const hands = ([[LM.leftWrist, LM.leftElbow], [LM.rightWrist, LM.rightElbow]] as const)
+    .filter(([, elbow]) => inFrame(landmarks[elbow]))
+    .map(([wrist, elbow]) => {
+      // A hand held up high leaves the picture at the top. The model then guesses it, but only upwards of a seen elbow.
+      const aboveTop = landmarks[wrist].y < 0;
+      return { wrist: aboveTop ? { x: landmarks[wrist].x, y: landmarks[wrist].y } : inFrame(landmarks[wrist]) ? pt(wrist) : null, elbow: pt(elbow) };
+    })
+    .filter((h): h is { wrist: Point; elbow: Point } => h.wrist !== null && h.elbow !== null);
+
+  const hipsSeen = [LM.leftHip, LM.rightHip].every((i) => inFrame(landmarks[i]) && vis(landmarks[i]) >= MIN_HIP_VISIBILITY);
+  const need = front ? [LM.nose, LM.leftShoulder, LM.rightShoulder] : [LM.nose, left ? LM.leftShoulder : LM.rightShoulder];
+  return {
+    frontOn,
+    headBack: !front && ear && nose && shoulder ? (ear.x - shoulder.x) * (nose.x - ear.x) < 0 : null,
+    headPitch,
+    headTilt,
+    headTurn,
+    shoulderTilt: front && ls && rs ? offLevel(ls, rs) : null,
+    sideLean: front && hipsSeen ? segmentToVerticalDeg(middle(pt(LM.leftHip), pt(LM.rightHip)), shoulders) : null,
+    handRaised: scale === null || hands.length === 0 ? null : hands.some((h) => h.elbow.y - h.wrist.y > scale * HAND_UP),
+    headInFrame: need.every((i) => inFrame(landmarks[i])),
+  };
 }
 
 /** Picks the body side with the better-seen shoulder, hip, knee and ankle. */
@@ -238,7 +356,8 @@ export function computePoseMetrics(landmarks: readonly PoseLandmark[] | null | u
   const hip = pt(L ? LM.leftHip : LM.rightHip);
   const knee = pt(L ? LM.leftKnee : LM.rightKnee);
   const ankle = pt(L ? LM.leftAnkle : LM.rightAnkle);
-  const ear = pt(L ? LM.leftEar : LM.rightEar) ?? pt(LM.nose);
+  const ownEar = pt(L ? LM.leftEar : LM.rightEar);
+  const ear = ownEar ?? pt(LM.nose);
 
   const leftKneeAngle = angleDeg(pt(LM.leftHip), pt(LM.leftKnee), pt(LM.leftAnkle));
   const rightKneeAngle = angleDeg(pt(LM.rightHip), pt(LM.rightKnee), pt(LM.rightAnkle));
@@ -269,5 +388,9 @@ export function computePoseMetrics(landmarks: readonly PoseLandmark[] | null | u
     torsoLength,
     legDrop: hip && knee && ankle && legInFrame ? ankle.y - hip.y : null,
     facing: leftShoulder && rightShoulder && torsoLength ? Math.abs(leftShoulder.x - rightShoulder.x) / torsoLength : null,
+    ...headMetrics(landmarks, pt, L),
+    handAboveHead: wrist && ear ? wrist.y < ear.y : null,
+    armLean: segmentToVerticalDeg(wrist, shoulder),
+    neckBend: angleDeg(hip, shoulder, ownEar),
   };
 }

@@ -16,7 +16,6 @@ import { usePoseEngine } from "@/hooks/usePoseEngine";
 import { exerciseFromParam, keepScreen, screenHref, tabFromParam, type AppTab } from "@/lib/deepLink";
 import { DEFAULT_LANGUAGE_CODE, getLanguageByCode } from "@/lib/languages";
 import { isExerciseName, type ExerciseName } from "@/lib/pose/rules";
-import type { PoseTelemetry } from "@/lib/pose/telemetry";
 import { playRepChime, primeSound, repSoundEnabled, setRepSoundEnabled } from "@/lib/sound";
 
 const NO_FLAGS: readonly string[] = [];
@@ -78,7 +77,11 @@ function Home() {
   }, []);
   const [languageError, setLanguageError] = useState<string | null>(null);
 
-  const language = getLanguageByCode(user?.preferredLanguage ?? DEFAULT_LANGUAGE_CODE);
+  /** A language just picked and not saved yet. */
+  const [chosenLanguage, setChosenLanguage] = useState<string | null>(null);
+  const languageChangeRef = useRef(0);
+  const languageSavesRef = useRef(0);
+  const language = getLanguageByCode(chosenLanguage ?? user?.preferredLanguage ?? DEFAULT_LANGUAGE_CODE);
   const coach = useCoach({
     user,
     language,
@@ -86,15 +89,7 @@ function Home() {
     updateProfile: auth.updateProfile,
     onUsageChanged: auth.refreshQuota,
   });
-  const { evaluateForm, trackPose, stopAutoCue } = coach;
-
-  const handleSustainedDrift = useCallback(
-    (pose: PoseTelemetry) => {
-      // Auto-drift uses on-device speech cues (0 Sarvam credits); live AI checks run on explicit tap.
-      void evaluateForm({ pose, autoSpeak: true, localOnly: true });
-    },
-    [evaluateForm]
-  );
+  const { evaluateForm, correctForm, trackPose, stopAutoCue, clearAutoCue, prepareWarnings, finishSet } = coach;
 
   // The rep sound: on until the user turns it off, remembered on this device.
   const [repSound, setRepSound] = useState(true);
@@ -119,10 +114,11 @@ function Home() {
   const engine = usePoseEngine({
     exercise,
     injuryFlags: user?.injuryFlags ?? NO_FLAGS,
-    onSustainedDrift: handleSustainedDrift,
+    // Spoken at once, in the words Groq wrote when the camera started.
+    onSustainedDrift: correctForm,
     onRep: handleRep,
-    // Form is good again: stop the automatic correction mid-sentence instead of finishing a scolding.
-    onRecovered: stopAutoCue,
+    // Form is good again: the correction leaves the screen. Its sentence is heard to the end.
+    onRecovered: clearAutoCue,
   });
 
   const { telemetry, getSnapshot } = engine;
@@ -130,14 +126,43 @@ function Home() {
     trackPose(telemetry);
   }, [telemetry, trackPose]);
 
+  const savedLanguage = user?.preferredLanguage;
+  useEffect(() => {
+    // An older save that lands while a newer one is on its way must not bring the old language back.
+    setChosenLanguage((chosen) => (chosen === savedLanguage || languageSavesRef.current === 0 ? null : chosen));
+  }, [savedLanguage]);
+
+  // The choice applies at once, also in the middle of a set, and is saved behind it.
   const handleLanguageChange = async (code: string) => {
-    if (!user || auth.busy || code === language.code) return;
+    if (!user || code === language.code) return;
     setLanguageError(null);
+    setChosenLanguage(code);
+    const change = ++languageChangeRef.current;
+    languageSavesRef.current += 1;
     const result = await auth.updateProfile({ preferredLanguage: code });
-    if (!result.ok) setLanguageError("Could not save your language. Try again.");
+    languageSavesRef.current -= 1;
+    if (languageChangeRef.current !== change) return; // a later choice has taken over
+    if (result.ok) return; // the choice is let go once the account shows it (see below)
+    setChosenLanguage(null);
+    setLanguageError("Could not save your language. Try again.");
   };
 
   const { stopCamera, resetCounter } = engine;
+  // Groq writes the warnings while the user gets into position, and again for a new exercise or language.
+  const languageCode = language.code;
+  useEffect(() => {
+    if (engine.camera === "on") void prepareWarnings(exercise, languageCode);
+  }, [engine.camera, exercise, languageCode, prepareWarnings]);
+  // Stopping the camera ends the set. A set that was saved has been summed up already.
+  useEffect(() => {
+    if (engine.camera === "off" && activeTab === "spotter") void finishSet();
+  }, [engine.camera, activeTab, finishSet]);
+  // Without the camera there is nothing to correct.
+  useEffect(() => {
+    if (engine.camera === "on") return;
+    stopAutoCue();
+    clearAutoCue();
+  }, [engine.camera, exercise, stopAutoCue, clearAutoCue]);
   useEffect(() => {
     if (activeTab !== "spotter" || !user) stopCamera();
   }, [activeTab, stopCamera, user]);
@@ -255,6 +280,7 @@ function Home() {
           user={user}
           quota={auth.quota}
           language={language}
+          onLanguageChange={(code) => void handleLanguageChange(code)}
           exercise={exercise}
           onExerciseChange={(movement) => goTo("spotter", movement)}
           engine={engine}

@@ -21,6 +21,7 @@ interface AdminDiagnosticsPayload {
     tablesReady: boolean;
     missingTables: string[];
     sarvamConfigured: boolean;
+    groqConfigured: boolean;
     encryptionConfigured: boolean;
   };
   quotaConfig: {
@@ -426,6 +427,10 @@ export default function AdminDiagnosticsPage() {
                   <div className="flex items-baseline justify-between py-2">
                     <dt className="text-ink-2">Sarvam API key</dt>
                     <dd className="text-ink">{data.health.sarvamConfigured ? "Configured" : "Not configured"}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between py-2">
+                    <dt className="text-ink-2">Groq API key (warnings and summaries)</dt>
+                    <dd className="text-ink">{data.health.groqConfigured ? "Configured" : "Not configured"}</dd>
                   </div>
                   <div className="flex items-baseline justify-between py-2">
                     <dt className="text-ink-2">Encryption of scans and physio notes</dt>

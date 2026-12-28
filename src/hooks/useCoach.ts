@@ -13,11 +13,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
+import { voiceForLanguage } from "@/lib/browserVoice";
+import { clipUrlFor } from "@/lib/voiceClips";
+import { cleanLines, cuesFor, sharedCue, type Lines } from "@/lib/coachLines";
 import { condenseDocumentText } from "@/lib/docCondense";
 import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
 import type { IndianLanguage } from "@/lib/languages";
-import { CUE_TEXT_EN, nativeCueFor, type ExerciseName } from "@/lib/pose/rules";
+import { cueTextFor } from "@/lib/pose/cueText";
+import type { CueKey, ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
+import { countWarning, createSetStats, setFacts, stepSetStats } from "@/lib/pose/setStats";
 import { voiceStyle } from "@/lib/voiceStyle";
 import type {
   DocumentScan,
@@ -33,6 +38,34 @@ import type {
 // (and the routes behind them): 6000 for the coach chat, 2000 for the Prism form check.
 const CHAT_DOC_CONTEXT_CHARS = 6000;
 const PRISM_DOC_CONTEXT_CHARS = 2000;
+
+/** A browser voice that has not started by now is not going to: some fail without reporting an error. */
+const VOICE_START_MS = 1500;
+/** A sentence takes two to four seconds. One that has not reported its end by now no longer holds up the next. */
+const LINE_MAX_MS = 6000;
+/** The summary after a set is two sentences. */
+const SUMMARY_MAX_MS = 20_000;
+/** Groq's sentences are kept on this device, so they are paid for once. They hold nothing about the user. */
+const LINES_KEY = "mudracoach-lines-v1";
+const linesKey = (exercise: ExerciseName, languageCode: string) => `${LINES_KEY}|${exercise}|${languageCode}`;
+
+function readSavedLines(exercise: ExerciseName, languageCode: string): Lines | null {
+  try {
+    const lines = cleanLines(JSON.parse(window.localStorage.getItem(linesKey(exercise, languageCode)) ?? "null"), exercise);
+    return Object.keys(lines).length > 0 ? lines : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the browser can read this language aloud for free, or has not loaded its voices yet. */
+function hasFreeVoice(languageCode: string): boolean {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
+  const voices = window.speechSynthesis.getVoices();
+  return voices.length === 0 || !!voiceForLanguage(voices, languageCode);
+}
+/** True when the user should be told something: bad form, or not in view. */
+const needsCue = (pose: PoseTelemetry | null): pose is PoseTelemetry => pose?.source === "live" && (!pose.tracked || pose.status !== "good");
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -93,6 +126,17 @@ export interface VoiceCue {
   spokenBy: "bulbul" | "browser" | "none";
   /** True for a correction the app gave by itself, false or missing for one the user asked for. */
   auto?: boolean;
+  /** The fixed sentence this is, so it can be shown again in another language. */
+  cueKey?: CueKey;
+  /** Set when Groq worded the text and Sarvam 105B translated it. Missing for ready-made phrases. */
+  wordedBy?: "groq";
+}
+
+/** Whose sentences the warnings use for this exercise and language. */
+export interface WarningSource {
+  state: "ready-made" | "writing" | "groq";
+  /** Why the ready-made sentences are used, when Groq's were asked for. */
+  reason: string | null;
 }
 
 export interface VoiceCommandView {
@@ -176,8 +220,6 @@ export interface EvaluateOptions {
   autoSpeak?: boolean;
   /** Also save the workout session (with this Prism event) afterwards. Default false. */
   save?: boolean;
-  /** When true (e.g., auto-drift), speak only the on-device cue and spend zero Sarvam calls. */
-  localOnly?: boolean;
 }
 
 export interface ScanInput {
@@ -248,6 +290,21 @@ export interface UseCoachResult {
   replayCue: () => Promise<void>;
   /** Stops an automatic correction that is being spoken; leaves a requested reply playing. */
   stopAutoCue: () => void;
+  /** Takes the automatic correction off the screen. A sentence already being spoken is heard to its end. */
+  clearAutoCue: () => void;
+  /** A form problem lasted: speak the instant phrase, and fetch a tip for this exact fault. */
+  correctForm: (pose: PoseTelemetry) => void;
+  warningSource: WarningSource;
+  /** Has Groq write the warnings for this exercise and language, unless they are already here. */
+  prepareWarnings: (exercise: ExerciseName, languageCode: string) => Promise<void>;
+  /** The sentence for a mistake: Groq's when there is one, else the ready-made one. */
+  warningText: (cueKey: CueKey) => string;
+  /** True when that sentence is one of Groq's. */
+  isGroqLine: (cueKey: CueKey) => boolean;
+  /** The set is over: Groq sums up what was counted in it. `pose` is its last reading. */
+  finishSet: (pose?: PoseTelemetry) => Promise<void>;
+  /** The set was thrown away: nothing is said about it. */
+  dropSet: () => void;
   /** Saves the set just done on camera. `pose` defaults to the latest one tracked. */
   saveSession: (pose?: PoseTelemetry, opts?: { keepOnFailure?: boolean }) => Promise<boolean>;
   /** Finished sets that could not be saved, oldest first. Kept while the app is open, whichever tab is showing. */
@@ -435,8 +492,21 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   // --- pose ---------------------------------------------------------------
 
+  /** Groq's sentences by exercise and language. */
+  const linesRef = useRef(new Map<string, Lines>());
+  const linesPendingRef = useRef(new Set<string>());
+  const [warningSource, setWarningSource] = useState<WarningSource>({ state: "ready-made", reason: null });
+  /** Which way of saying it comes next, and which mistakes were told since the form was last right. */
+  const waysRef = useRef<{ next: Partial<Record<CueKey, number>>; told: Set<CueKey> }>({ next: {}, told: new Set() });
+  const setStatsRef = useRef(createSetStats("Squat"));
+  /** Bulbul refused in this set, so it is not asked again until the next one. */
+  const noBulbulRef = useRef(false);
+
   const trackPose = useCallback((pose: PoseTelemetry) => {
+    const last = poseRef.current;
+    if (!last || last.source !== pose.source || last.exercise !== pose.exercise || pose.reps < last.reps) noBulbulRef.current = false;
     poseRef.current = pose;
+    if (pose.source === "live") setStatsRef.current = stepSetStats(setStatsRef.current, pose, performance.now());
     // Only the user's own camera counts as their reps.
     const nextReps = pose.source === "live" ? pose.reps : 0;
     if (nextReps !== repsRef.current) {
@@ -447,23 +517,43 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   // --- audio --------------------------------------------------------------
 
-  /** The automatic correction the browser voice is speaking now; null for none, or for a requested reply. */
-  const autoCueRef = useRef<SpeechSynthesisUtterance | null>(null);
+  /** The automatic correction being spoken now, by either voice; null for none, or for a requested reply. */
+  const autoCueRef = useRef<{ audio: HTMLAudioElement | null; startedAt: number; maxMs: number } | null>(null);
+  /** Bulbul audio of automatic corrections, so a repeated one costs nothing. */
+  const autoAudioRef = useRef(new Map<string, string>());
+  /** Runs once when that correction has been spoken to its end; dropped when it is cut short. */
+  const afterAutoCueRef = useRef<(() => void) | null>(null);
+  /** A set summary waiting for the warning being spoken. It comes before any later warning and is not dropped. */
+  const waitingSummaryRef = useRef<(() => void) | null>(null);
 
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
+    autoCueRef.current?.audio?.pause();
     autoCueRef.current = null;
+    afterAutoCueRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
 
   /** Stops an automatic correction mid-sentence. A reply the user asked for is left alone. */
   const stopAutoCue = useCallback(() => {
+    afterAutoCueRef.current = null;
     if (!autoCueRef.current) return;
+    autoCueRef.current?.audio?.pause();
     autoCueRef.current = null;
+    afterAutoCueRef.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+
+  const clearAutoCue = useCallback(() => {
+    afterAutoCueRef.current = null;
+    // The next time these mistakes come up, they are said in another way.
+    const ways = waysRef.current;
+    for (const key of ways.told) ways.next[key] = (ways.next[key] ?? 0) + 1;
+    ways.told.clear();
+    setVoiceCue((cue) => (cue?.auto ? null : cue));
   }, []);
 
   /** True while something the user asked for is being spoken: a coach reply, or a cue they replayed. */
@@ -475,9 +565,138 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   useEffect(() => stopAudio, [stopAudio]);
 
+  // Browsers load their voices only once asked, so ask now: the first correction must know what is there.
+  useEffect(() => {
+    if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
+  }, []);
+
+  /**
+   * Shows an automatic correction and speaks it. A recorded clip starts at once and is free. Without one the
+   * browser's own voice, also free, goes next; Bulbul speaks when the browser has no voice for the language,
+   * or when that voice does not start.
+   */
+  const speakAuto = useCallback(
+    (text: string, languageCode: string, opts: { cueKey?: CueKey; wordedBy?: "groq"; summary?: boolean }) => {
+      const show = (spokenBy: VoiceCue["spokenBy"], mode: RecordMode = "preview", latencyMs: number | null = null) =>
+        setVoiceCue({ text, languageCode, mode, latencyMs, spokenBy, auto: !opts.summary, cueKey: opts.cueKey, ...(opts.wordedBy ? { wordedBy: opts.wordedBy } : {}) });
+      // Never talk over a reply the user asked for: the correction is shown, not spoken.
+      if (typeof window === "undefined" || requestedSpeechPlaying()) return show("none");
+
+      stopAudio();
+      const line: { audio: HTMLAudioElement | null; startedAt: number; maxMs: number } = { audio: null, startedAt: Date.now(), maxMs: opts.summary ? SUMMARY_MAX_MS : LINE_MAX_MS };
+      autoCueRef.current = line;
+      // A cancelled cue reports its end late, so it may only clear the mark if it is still its own.
+      const current = () => autoCueRef.current === line;
+      const done = () => {
+        if (!current()) return;
+        autoCueRef.current = null;
+        const after = waitingSummaryRef.current ?? afterAutoCueRef.current;
+        afterAutoCueRef.current = null;
+        // Some browsers still report "speaking" inside this event, so the next line waits a moment.
+        if (after) window.setTimeout(after, 100);
+      };
+
+      const viaBulbul = async () => {
+        const key = `${languageCode}|${userRef.current?.coachingTone ?? ""}|${text}`;
+        let audioBase64 = autoAudioRef.current.get(key) ?? null;
+        let latencyMs: number | null = null;
+        if (!audioBase64 && !noBulbulRef.current) {
+          const gen = sessionGenRef.current;
+          const res = await api.sarvamTts(text, languageCode);
+          if (sessionGenRef.current !== gen) return;
+          onUsageChangedRef.current?.();
+          if (res.ok) {
+            markProduct("bulbul", res.mode, res.reason, res.latencyMs);
+            latencyMs = res.latencyMs;
+            if (res.mode === "live") audioBase64 = res.data.audioBase64;
+            else if (current()) setNotice({ kind: "preview", text: `This browser has no voice for your language. ${res.reason ?? ""}`.trim() });
+          }
+          if (audioBase64) autoAudioRef.current.set(key, audioBase64);
+          else noBulbulRef.current = true; // a limit or an outage: stop asking until the next set
+        }
+        // Form was fixed, or something else is being said: the audio is kept for the next time.
+        if (!current()) return;
+        if (!audioBase64) return done();
+        try {
+          const audio = new Audio(base64AudioUrl(audioBase64));
+          line.audio = audio;
+          audio.onended = done;
+          audio.onerror = done;
+          await audio.play();
+          if (current()) show("bulbul", "live", latencyMs);
+        } catch {
+          done(); // e.g. the browser blocked autoplay; the cue text is still shown
+        }
+      };
+
+      const viaBrowser = () => {
+      const synth = "speechSynthesis" in window ? window.speechSynthesis : null;
+      const voices = synth?.getVoices() ?? [];
+      const voice = voiceForLanguage(voices, languageCode);
+      // An empty list only means the browser has not loaded its voices yet, so it still gets its chance.
+      if (!synth || (!voice && voices.length > 0)) {
+        show("none");
+        void viaBulbul();
+        return;
+      }
+      try {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = languageCode;
+        if (voice) utterance.voice = voice;
+        // The coaching style chosen in Profile sets how fast and how high the correction is spoken.
+        const style = voiceStyle(userRef.current?.coachingTone);
+        utterance.rate = style.rate;
+        utterance.pitch = style.pitch;
+        let started = false;
+        let handedOver = false;
+        const handOver = () => {
+          if (started || handedOver || !current()) return;
+          handedOver = true;
+          synth.cancel();
+          void viaBulbul();
+        };
+        utterance.onstart = () => {
+          started = true;
+        };
+        utterance.onend = () => {
+          if (!handedOver) done();
+        };
+        utterance.onerror = () => {
+          if (started) done();
+          else handOver();
+        };
+        window.setTimeout(handOver, VOICE_START_MS);
+        synth.speak(utterance);
+        show("browser");
+      } catch {
+        show("none");
+        void viaBulbul();
+      }
+      };
+
+      const clip = opts.cueKey && !opts.wordedBy ? clipUrlFor(opts.cueKey, languageCode) : null;
+      if (!clip) return viaBrowser();
+      const audio = new Audio(clip);
+      audio.playbackRate = voiceStyle(userRef.current?.coachingTone).rate;
+      line.audio = audio;
+      let handedOver = false;
+      const giveUp = () => {
+        if (handedOver || !current()) return;
+        handedOver = true;
+        line.audio = null;
+        viaBrowser();
+      };
+      audio.onended = done;
+      audio.onerror = giveUp;
+      show("bulbul", "live");
+      audio.play().catch(giveUp);
+    },
+    [markProduct, requestedSpeechPlaying, stopAudio]
+  );
+
   /** Bulbul first; the browser's voice only when the server says no Sarvam audio was made. */
   const speak = useCallback(
-    async (text: string, languageCode: string): Promise<VoiceCue | null> => {
+    async (text: string, languageCode: string, wordedBy?: "groq"): Promise<VoiceCue | null> => {
       const forUser = userRef.current?.id ?? null;
       const gen = sessionGenRef.current;
       const res = await api.sarvamTts(text, languageCode);
@@ -518,7 +737,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         stopAudio();
         return null;
       }
-      const cue: VoiceCue = { text, languageCode, mode: res.mode, latencyMs: res.latencyMs, spokenBy };
+      const cue: VoiceCue = { text, languageCode, mode: res.mode, latencyMs: res.latencyMs, spokenBy, ...(wordedBy ? { wordedBy } : {}) };
       setVoiceCue(cue);
       return cue;
     },
@@ -531,7 +750,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       setNotice({ kind: "info", text: "There is no coaching cue yet. Run a form check first." });
       return;
     }
-    await speak(cue.text, cue.languageCode);
+    await speak(cue.text, cue.languageCode, cue.wordedBy);
   }, [speak]);
 
   // --- history ------------------------------------------------------------
@@ -574,6 +793,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     setPrism(null);
     setCoach(null);
     setVoiceCue(null);
+    autoAudioRef.current.clear();
+    noBulbulRef.current = false;
+    setStatsRef.current = createSetStats("Squat");
     setVoiceCommand(null);
     setTranslation(null);
     setParentsMessage(null);
@@ -760,45 +982,6 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         const lang = languageRef.current;
         const currentExercise = pose?.exercise ?? exerciseRef.current;
 
-        // Auto-drift speaks an instant on-device cue using browser speech synthesis (0 Sarvam credits).
-        if (opts.localOnly) {
-          const text = (pose?.cueKey ? nativeCueFor(pose.cueKey, lang) : "") || pose?.formHint || lang.sampleSquatCue;
-          let spokenBy: VoiceCue["spokenBy"] = "none";
-          // Never talk over a reply the user asked for: the correction is shown, not spoken.
-          if (opts.autoSpeak !== false && typeof window !== "undefined" && "speechSynthesis" in window && !requestedSpeechPlaying()) {
-            try {
-              stopAudio();
-              const utterance = new SpeechSynthesisUtterance(text);
-              utterance.lang = lang.code;
-              // The coaching style chosen in Profile sets how fast and how high the correction is spoken.
-              const style = voiceStyle(userRef.current?.coachingTone);
-              utterance.rate = style.rate;
-              utterance.pitch = style.pitch;
-              // A cancelled cue reports its end late, so it may only clear the mark if it is still its own.
-              const done = () => {
-                if (autoCueRef.current === utterance) autoCueRef.current = null;
-              };
-              utterance.onend = done;
-              utterance.onerror = done;
-              autoCueRef.current = utterance;
-              window.speechSynthesis.speak(utterance);
-              spokenBy = "browser";
-            } catch {
-              autoCueRef.current = null;
-              spokenBy = "none";
-            }
-          }
-          setVoiceCue({
-            text,
-            languageCode: lang.code,
-            mode: "preview",
-            latencyMs: null,
-            spokenBy,
-            auto: true,
-          });
-          return;
-        }
-
         const userNote = (opts.userNote ?? "").trim();
         const doc = documentRef.current;
         // The coach reads only a few thousand characters of a scan, so it gets the lines that matter
@@ -903,9 +1086,10 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
             cueText = coachView.voiceCue; // a real, personalised cue from 105B
           } else if (!userNote && pose && pose.tracked) {
             // No live coach: speak the on-device rule's own cue (native phrase when one truly matches).
-            cueText = nativeCueFor(pose.cueKey, lang) ?? CUE_TEXT_EN[pose.cueKey];
+            cueText = cueTextFor(pose.cueKey, lang.code);
           }
-          if (cueText) await speak(cueText, lang.code);
+          // The language was changed while this was being worked out: it is shown, not spoken in the old one.
+          if (cueText && languageRef.current.code === lang.code) await speak(cueText, lang.code);
           if (!sameSession()) return;
         }
 
@@ -915,13 +1099,130 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       } finally {
         evaluatingRef.current = false;
         setBusy({ evaluating: false });
-        if (!opts.localOnly) onUsageChangedRef.current?.();
+        onUsageChangedRef.current?.();
       }
 
       if (opts.save && sameSession()) await saveSession();
     },
-    [markProduct, requestedSpeechPlaying, saveSession, setBusy, speak, stopAudio]
+    [markProduct, saveSession, setBusy, speak]
   );
+
+  // --- automatic warnings -------------------------------------------------
+
+  const prepareWarnings = useCallback(
+    async (exercise: ExerciseName, code: string): Promise<void> => {
+      const key = linesKey(exercise, code);
+      const isShown = () => languageRef.current.code === code && exerciseRef.current === exercise;
+      const have = linesRef.current.get(key) ?? readSavedLines(exercise, code);
+      if (have) {
+        linesRef.current.set(key, have);
+        setWarningSource({ state: "groq", reason: null });
+        return;
+      }
+      setWarningSource({ state: "writing", reason: null });
+      if (linesPendingRef.current.has(key)) return;
+      linesPendingRef.current.add(key);
+      const res = await api.spotterLines(exercise, code);
+      linesPendingRef.current.delete(key);
+      const lines = res.ok && res.mode === "live" ? res.data.lines : null;
+      if (res.ok && lines) {
+        linesRef.current.set(key, lines);
+        // An incomplete list is asked for again the next time the page is opened.
+        if (cuesFor(exercise).every((cue) => lines[cue])) try {
+          window.localStorage.setItem(key, JSON.stringify(lines));
+        } catch {
+          // Storage is full or blocked: the sentences last until the page is closed.
+        }
+        if (!res.data.cached) markProduct("sarvam105b", "live", null, res.latencyMs);
+      }
+      onUsageChangedRef.current?.();
+      if (isShown()) setWarningSource(lines ? { state: "groq", reason: null } : { state: "ready-made", reason: res.ok ? res.reason : res.error });
+    },
+    [markProduct]
+  );
+
+  const groqLine = useCallback((cueKey: CueKey): string | null => {
+    const pose = poseRef.current;
+    const code = languageRef.current.code;
+    const ways = pose ? linesRef.current.get(linesKey(pose.exercise, code))?.[sharedCue(cueKey)] : undefined;
+    if (!ways?.length) return null;
+    // Without a free voice every new sentence costs a Sarvam call and a second of waiting, so one way is enough.
+    return hasFreeVoice(code) ? ways[(waysRef.current.next[cueKey] ?? 0) % ways.length] : ways[0];
+  }, []);
+
+  const warningText = useCallback((cueKey: CueKey) => groqLine(cueKey) ?? cueTextFor(cueKey, languageRef.current.code), [groqLine]);
+
+  const isGroqLine = useCallback((cueKey: CueKey) => groqLine(cueKey) !== null, [groqLine]);
+
+  const sayCue = useCallback(
+    (pose: PoseTelemetry) => {
+      const { next, told } = waysRef.current;
+      if (told.has(pose.cueKey)) next[pose.cueKey] = (next[pose.cueKey] ?? 0) + 1; // said again: in another way
+      told.add(pose.cueKey);
+      const line = groqLine(pose.cueKey);
+      speakAuto(line ?? cueTextFor(pose.cueKey, languageRef.current.code), languageRef.current.code, { cueKey: pose.cueKey, ...(line ? { wordedBy: "groq" as const } : {}) });
+    },
+    [groqLine, speakAuto]
+  );
+
+  const dropSet = useCallback(() => {
+    setStatsRef.current = createSetStats(setStatsRef.current.exercise);
+  }, []);
+
+  const finishSet = useCallback(
+    async (pose?: PoseTelemetry): Promise<void> => {
+      if (pose?.source === "live") setStatsRef.current = stepSetStats(setStatsRef.current, pose, performance.now());
+      const facts = setFacts(setStatsRef.current);
+      dropSet();
+      if (!facts) return;
+      const code = languageRef.current.code;
+      const gen = sessionGenRef.current;
+      const res = await api.spotterSummary(facts, code);
+      onUsageChangedRef.current?.();
+      const summary = res.ok && res.mode === "live" ? res.data.summary : null;
+      if (!summary || sessionGenRef.current !== gen) return;
+      const say = () => {
+        if (waitingSummaryRef.current === say) waitingSummaryRef.current = null;
+        if (sessionGenRef.current !== gen || languageRef.current.code !== code || evaluatingRef.current || requestedSpeechPlaying()) return;
+        speakAuto(summary, code, { wordedBy: "groq", summary: true });
+      };
+      if (!autoCueRef.current) return say();
+      waitingSummaryRef.current = say; // let a warning finish first
+      // Some voices never report their end.
+      window.setTimeout(() => {
+        if (waitingSummaryRef.current === say) say();
+      }, LINE_MAX_MS);
+    },
+    [dropSet, requestedSpeechPlaying, speakAuto]
+  );
+
+  /** Says what is wrong now, also while "Check my form" is still working. A sentence that has begun is not cut. */
+  const correctForm = useCallback(
+    (pose: PoseTelemetry) => {
+      setStatsRef.current = countWarning(setStatsRef.current, pose.cueKey);
+      const line = autoCueRef.current;
+      if (line && Date.now() - line.startedAt < line.maxMs) {
+        afterAutoCueRef.current = () => {
+          const now = poseRef.current;
+          if (needsCue(now) && (now.cueKey === pose.cueKey || now.faults.includes(pose.cueKey))) sayCue({ ...now, cueKey: pose.cueKey });
+        };
+        return;
+      }
+      sayCue(pose);
+    },
+    [sayCue]
+  );
+
+  // A new language takes over at once: the old sentence stops, and what is still wrong is said again in the new one.
+  const spokenLanguageRef = useRef(languageCode);
+  useEffect(() => {
+    if (spokenLanguageRef.current === languageCode) return;
+    spokenLanguageRef.current = languageCode;
+    stopAudio();
+    setVoiceCue(null);
+    const now = poseRef.current;
+    if (needsCue(now) && now.tracked) sayCue(now);
+  }, [languageCode, sayCue, stopAudio]);
 
   // --- voice command (Saaras) ----------------------------------------------
 
@@ -1346,6 +1647,14 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     parentsCheckIn,
     replayCue,
     stopAutoCue,
+    clearAutoCue,
+    correctForm,
+    warningSource,
+    prepareWarnings,
+    warningText,
+    isGroqLine,
+    finishSet,
+    dropSet,
     saveSession,
     unsavedSets,
     retryUnsavedSets,

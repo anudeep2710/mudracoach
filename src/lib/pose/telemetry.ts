@@ -14,6 +14,8 @@ export interface PoseTelemetry {
   tracked: boolean;
   status: FormStatus;
   cueKey: CueKey;
+  /** Every mistake seen, the worst first. `cueKey` is the one shown. */
+  faults: CueKey[];
   formHint: string;
   /** True when thresholds were tightened by the user's injury flags. */
   personalized: boolean;
@@ -44,6 +46,7 @@ export function initialTelemetry(exercise: ExerciseName, source: PoseSource = "d
     tracked: false,
     status: "good",
     cueKey: "body_not_visible",
+    faults: [],
     formHint: "",
     personalized: false,
     advisory: null,
@@ -77,6 +80,7 @@ export function buildTelemetry(
     tracked: evaluation.measurable,
     status: evaluation.status,
     cueKey: evaluation.cueKey,
+    faults: evaluation.faults,
     formHint: evaluation.formHint,
     personalized: evaluation.personalized,
     advisory: evaluation.advisory,

@@ -9,6 +9,8 @@
 
 import { normalizeInsights, type ReportInsights } from "@/lib/labInsights";
 import type { OutdoorNow } from "@/lib/outdoor";
+import { cleanLines, type Lines, type SetSummaryInput } from "@/lib/coachLines";
+import type { ExerciseName } from "@/lib/pose/rules";
 import type { ExerciseGuide, ExerciseMuscle } from "@/lib/wger";
 import type { Band, FoodAnswer, FoodNutrient, FoodProduct, NutrientKey } from "@/lib/openFoodFacts";
 import type {
@@ -812,6 +814,26 @@ function envelope<T>(res: ApiResult<unknown>, normalize: (data: Json) => T): Sar
     data: normalize(isRecord(body.data) ? body.data : {}),
     latencyMs: num(body.latencyMs),
   };
+}
+
+// --- The coach's words (Groq writes them, Sarvam 105B translates them) --------
+
+export interface SpotterLinesData {
+  /** Ways to say each warning in the user's language, or null when there are none. */
+  lines: Lines | null;
+  /** True when saved sentences were reused at no cost. */
+  cached: boolean;
+}
+
+export async function spotterLines(exercise: ExerciseName, languageCode: string): Promise<SarvamResult<SpotterLinesData>> {
+  return envelope<SpotterLinesData>(await request("/api/spotter/lines", jsonInit("POST", { exercise, languageCode })), (d) => {
+    const lines = cleanLines(d.lines, exercise);
+    return { lines: Object.keys(lines).length > 0 ? lines : null, cached: bool(d.cached) };
+  });
+}
+
+export async function spotterSummary(input: SetSummaryInput, languageCode: string): Promise<SarvamResult<{ summary: string | null }>> {
+  return envelope(await request("/api/spotter/summary", jsonInit("POST", { ...input, languageCode })), (d) => ({ summary: strOrNull(d.summary) }));
 }
 
 // --- 1. Sarvam 105B chat ----------------------------------------------------

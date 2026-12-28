@@ -111,6 +111,8 @@ export interface RepCounterInput {
   status: FormStatus;
   /** False when the joints could not be measured. Such frames never move the counter, except the squat's hips. */
   measurable: boolean;
+  /** Desk posture: bad posture shorter than this pauses the hold but does not end it. */
+  graceMs?: number;
   nowMs: number;
 }
 
@@ -299,7 +301,7 @@ function stepHold(state: RepCounterState, input: RepCounterInput): RepCounterSta
   }
 
   const badSinceMs = state.badSinceMs ?? nowMs;
-  if (nowMs - badSinceMs > HOLD_GRACE_MS) return { ...state, holdMs: 0, badSinceMs };
+  if (nowMs - badSinceMs > (input.graceMs ?? HOLD_GRACE_MS)) return { ...state, holdMs: 0, badSinceMs };
   return { ...state, badSinceMs };
 }
 

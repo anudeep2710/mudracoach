@@ -13,9 +13,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { computePoseMetrics, type PoseLandmark } from "@/lib/pose/angles";
 import { demoLandmarks, type DemoScenario } from "@/lib/pose/demo";
-import { createDriftState, stepDrift, type DriftState } from "@/lib/pose/drift";
+import { createDriftState, stepDrift, sustainMsFor, type DriftState } from "@/lib/pose/drift";
 import { drawAngleOverlay, drawBackdrop, drawSilhouette, drawSkeleton, type DrawOptions } from "@/lib/pose/draw";
-import { createRepCounter, restartCount, updateRepCounter, type RepCounterState } from "@/lib/pose/repCounter";
+import { createRepCounter, HOLD_GRACE_MS, restartCount, updateRepCounter, type RepCounterState } from "@/lib/pose/repCounter";
 import { evaluatePose, type ExerciseName } from "@/lib/pose/rules";
 import { buildTelemetry, initialTelemetry, type PoseSource, type PoseTelemetry } from "@/lib/pose/telemetry";
 
@@ -32,13 +32,6 @@ const DEMO_WIDTH = 640;
 const DEMO_HEIGHT = 360;
 /** React telemetry updates: about 5 per second. */
 const TELEMETRY_INTERVAL_MS = 200;
-/**
- * Default gap between automatic drift callbacks. The automatic correction is spoken by the browser's own
- * voice and makes no Sarvam call (see handleSustainedDrift in app/page.tsx), so the gap only has to be
- * long enough for one short sentence to finish and for the user to act on it.
- */
-export const DEFAULT_DRIFT_COOLDOWN_MS = 8_000;
-
 /** The slice of MediaPipe's PoseLandmarker this hook uses. */
 interface Landmarker {
   detectForVideo(video: HTMLVideoElement, timestampMs: number): { landmarks?: PoseLandmark[][] };
@@ -49,9 +42,8 @@ export interface UsePoseEngineOptions {
   exercise: ExerciseName;
   /** The signed-in user's injury flags (e.g. "Right Knee", "Lower Back"). Tightens thresholds live. */
   injuryFlags: readonly string[];
-  /** Called (live camera only) when a form problem has been sustained, at most once per cooldown. */
+  /** Called (live camera only) when a form problem has lasted (see lib/pose/drift.ts), or the user has been out of view for a while. */
   onSustainedDrift?: (telemetry: PoseTelemetry) => void;
-  driftCooldownMs?: number;
   /** Called (live camera only) on the very frame a rep is counted, with the new count. */
   onRep?: (reps: number) => void;
   /** Called (live camera only) when form is good again after a correction was triggered. */
@@ -87,7 +79,7 @@ function cameraErrorMessage(err: unknown): string {
 }
 
 export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResult {
-  const { exercise, injuryFlags, onSustainedDrift, driftCooldownMs = DEFAULT_DRIFT_COOLDOWN_MS, onRep, onRecovered } = options;
+  const { exercise, injuryFlags, onSustainedDrift, onRep, onRecovered } = options;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -102,13 +94,11 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
   const exerciseRef = useRef<ExerciseName>(exercise);
   const injuryRef = useRef<readonly string[]>(injuryFlags);
   const onDriftRef = useRef(onSustainedDrift);
-  const cooldownRef = useRef(driftCooldownMs);
   const scenarioRef = useRef<DemoScenario>("good");
   const facingRef = useRef<FacingMode>("user");
   exerciseRef.current = exercise;
   injuryRef.current = injuryFlags;
   onDriftRef.current = onSustainedDrift;
-  cooldownRef.current = driftCooldownMs;
   const onRepRef = useRef(onRep);
   onRepRef.current = onRep;
   const onRecoveredRef = useRef(onRecovered);
@@ -137,7 +127,7 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
   // A new exercise starts its own count.
   useEffect(() => {
     counterRef.current = createRepCounter(exercise);
-    driftRef.current = { ...driftRef.current, badSinceMs: null };
+    driftRef.current = createDriftState();
     lastEmitRef.current = 0;
   }, [exercise]);
 
@@ -153,6 +143,8 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
       metrics,
       status: evaluation.status,
       measurable: evaluation.measurable,
+      // A glance the spotter lets pass must not end the hold either.
+      graceMs: Math.max(HOLD_GRACE_MS, sustainMsFor(currentExercise, evaluation.cueKey) + 500),
       nowMs,
     });
 
@@ -170,11 +162,13 @@ export function usePoseEngine(options: UsePoseEngineOptions): UsePoseEngineResul
       const drift = stepDrift(driftRef.current, {
         measurable: evaluation.measurable,
         bad: evaluation.status !== "good",
+        cueKey: evaluation.cueKey,
+        faults: evaluation.faults,
+        exercise: currentExercise,
         nowMs,
-        cooldownMs: cooldownRef.current,
       });
       driftRef.current = drift.state;
-      if (drift.fire) onDriftRef.current?.(next);
+      if (drift.fire) onDriftRef.current?.({ ...next, cueKey: drift.cueKey ?? next.cueKey });
       // Form is good again (joints visible and no problem): the correction has done its job.
       if (drift.recovered) onRecoveredRef.current?.();
     }

@@ -2,7 +2,6 @@
 // one evaluation out. The live camera loop and the guided demo both call `evaluatePose`,
 // so what is drawn, what is shown as numbers and what is sent to Sarvam can never disagree.
 
-import type { IndianLanguage } from "@/lib/languages";
 import type { PoseMetrics } from "./angles";
 
 export const EXERCISES = ["Squat", "Pushup", "Surya Namaskar", "Desk Posture"] as const;
@@ -30,18 +29,29 @@ export type CueKey =
   | "pushup_hips_sagging"
   | "pushup_hips_piking"
   | "pushup_shoulder_depth"
+  | "pushup_hands_position"
   | "surya_plank_sagging"
   | "surya_fold_bend_knees"
   | "surya_knee_too_deep"
+  | "surya_arms_bent"
+  | "head_out_of_line"
   | "desk_neck_forward"
   | "desk_slouching"
-  | "desk_shoulders_uneven";
+  | "desk_shoulders_uneven"
+  | "desk_hand_raised"
+  | "desk_looking_up"
+  | "desk_looking_down"
+  | "desk_head_turned"
+  | "desk_head_tilted"
+  | "desk_leaning_side";
 
 export type OverlayJoint = "knee" | "elbow" | "hip" | "shoulder" | "neck";
 
 export interface FormEvaluation {
   status: FormStatus;
   cueKey: CueKey;
+  /** Every mistake seen in this frame, the worst first. */
+  faults: CueKey[];
   primaryMetricLabel: string;
   secondaryMetricLabel: string;
   /** One short English sentence explaining the status. */
@@ -55,7 +65,7 @@ export interface FormEvaluation {
   /** True when a threshold was tightened because of the user's injury flags. */
   personalized: boolean;
   /**
-   * A standing reminder for a flagged joint that the camera cannot judge (wrists). Shown on screen only:
+   * A standing reminder about what the camera cannot judge (wrists, or a neck seen from the front). Shown on screen only:
    * it never makes the form "wrong" and is never spoken as a correction.
    */
   advisory: string | null;
@@ -110,7 +120,8 @@ export const SQUAT_KNEE_DEFAULT: DepthLimit = { drift: 70, alert: 60 };
 /** Flagged knee: stay shallower than roughly parallel. */
 export const SQUAT_KNEE_PROTECTED: DepthLimit = { drift: 95, alert: 85 };
 /** Squat back uprightness (90 = upright) must stay ABOVE these. */
-export const SQUAT_BACK_DEFAULT: DepthLimit = { drift: 58, alert: 48 };
+/** Leaning up to about 40 degrees is normal at the bottom of a squat. */
+export const SQUAT_BACK_DEFAULT: DepthLimit = { drift: 50, alert: 40 };
 export const SQUAT_BACK_PROTECTED: DepthLimit = { drift: 68, alert: 58 };
 
 /** Pushup / plank body line (180 = straight) must stay ABOVE these. */
@@ -134,6 +145,27 @@ export const DESK_TORSO_DEFAULT: DepthLimit = { drift: 20, alert: 35 };
 export const DESK_TORSO_PROTECTED: DepthLimit = { drift: 12, alert: 25 };
 export const DESK_SYMMETRY_MIN = 85;
 export const DESK_SYMMETRY_MIN_PROTECTED = 92;
+
+/**
+ * Desk posture, head and shoulders. Looking straight ahead reads a pitch of about -10. On webcam footage of
+ * someone sitting normally the shoulders read up to 13 degrees off level and the side lean up to 13.5.
+ */
+export const DESK_PITCH_UP = 18;
+export const DESK_PITCH_DOWN = -40;
+export const DESK_HEAD_TILT = 15;
+export const DESK_HEAD_TURN = 0.6;
+export const DESK_SHOULDER_TILT = 14;
+export const DESK_SHOULDER_TILT_PROTECTED = 11;
+export const DESK_SIDE_LEAN = 14;
+
+/** Squat, pushup and plank: a head further out of line with the back than this (180 = in line). */
+export const NECK_BEND_MIN = 130;
+/** Pushup: arms further from upright than this at the top mean the hands are not under the shoulders. */
+export const PUSHUP_ARM_LEAN = 35;
+/** Surya Namaskar: below this body line the low hips are a backbend, not a plank that sags. */
+export const SURYA_BACKBEND_LINE = 145;
+/** Surya Namaskar: raised arms count as straight above this elbow angle. */
+export const SURYA_RAISED_ELBOW = 140;
 
 /**
  * Above this the user faces the camera. Their knees then point at the lens, so a deep squat can read as a
@@ -176,6 +208,17 @@ function worst(findings: Finding[]): Finding | null {
   return top;
 }
 
+/** Head thrown back or dropped, seen from the side. Only a clear case: looking ahead in a squat bends the neck too. */
+function neckFinding(m: PoseMetrics): Finding | null {
+  if (m.neckBend === null || m.neckBend >= NECK_BEND_MIN) return null;
+  return {
+    status: "drift",
+    cueKey: "head_out_of_line",
+    hint: "Head is out of line with your back. Look at a spot a little ahead of you.",
+    personalized: false,
+  };
+}
+
 function deg(n: number): string {
   return `${Math.round(n)}°`;
 }
@@ -194,6 +237,7 @@ function notVisible(frame: Frame): FormEvaluation {
     ...frame,
     status: "drift",
     cueKey: "body_not_visible",
+    faults: [],
     formHint: "Step back so your whole body is in the frame.",
     measurable: false,
     personalized: false,
@@ -204,12 +248,16 @@ function notVisible(frame: Frame): FormEvaluation {
 function conclude(frame: Frame, findings: Finding[], goodHint: string, tightened: boolean): FormEvaluation {
   const top = worst(findings);
   if (!top) {
-    return { ...frame, status: "good", cueKey: "good_form", formHint: goodHint, measurable: true, personalized: tightened, advisory: null };
+    return { ...frame, status: "good", cueKey: "good_form", faults: [], formHint: goodHint, measurable: true, personalized: tightened, advisory: null };
   }
   return {
     ...frame,
     status: top.status,
     cueKey: top.cueKey,
+    faults: [...findings]
+      .filter((f) => f.status !== "good")
+      .sort((a, b) => SEVERITY[b.status] - SEVERITY[a.status])
+      .map((f) => f.cueKey),
     formHint: top.hint,
     measurable: true,
     personalized: tightened || top.personalized,
@@ -281,6 +329,8 @@ function evaluateSquat(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
       });
     }
   }
+  const neck = neckFinding(m);
+  if (neck) findings.push(neck);
 
   const tightened = anyKnee || injury.lowerBack;
   return conclude(
@@ -331,6 +381,7 @@ function evaluatePushup(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
       ...frame,
       status: "good",
       cueKey: "get_in_position",
+      faults: [],
       formHint: "Get into a plank, side-on to the camera, to start.",
       measurable: true,
       personalized: false,
@@ -353,6 +404,16 @@ function evaluatePushup(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
       });
     }
   }
+  if (m.armLean !== null && m.elbowAngle !== null && m.elbowAngle > 150 && m.armLean > PUSHUP_ARM_LEAN) {
+    findings.push({
+      status: "drift",
+      cueKey: "pushup_hands_position",
+      hint: "Hands are not under your shoulders. Move them in line.",
+      personalized: false,
+    });
+  }
+  const neck = neckFinding(m);
+  if (neck) findings.push(neck);
 
   return conclude(
     frame,
@@ -387,8 +448,23 @@ function evaluateSurya(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
 
   // Plank / chaturanga phase: sagging hips load the lower back. A pike here is just down dog.
   if (onFloor) {
-    const sag = plankFinding(m, injury, "surya_plank_sagging", true);
+    // A line bent further than a sagging plank is cobra or upward dog, where low hips are correct.
+    const backbend = m.bodyLineAngle !== null && m.bodyLineAngle < SURYA_BACKBEND_LINE;
+    const sag = backbend ? null : plankFinding(m, injury, "surya_plank_sagging", true);
     if (sag) findings.push(sag);
+    // Only in the plank itself: in down dog and upward dog the head is meant to hang or look up.
+    const neck = m.bodyLineAngle !== null && m.bodyLineAngle > 165 ? neckFinding(m) : null;
+    if (neck) findings.push(neck);
+  }
+
+  // Standing with the hands overhead: the arms should be long.
+  if (m.bodyInclination > 70 && m.torsoLean < 25 && m.handAboveHead === true && m.elbowAngle !== null && m.elbowAngle < SURYA_RAISED_ELBOW) {
+    findings.push({
+      status: "drift",
+      cueKey: "surya_arms_bent",
+      hint: `Raised arms are bent (${deg(m.elbowAngle)}). Reach straight up.`,
+      personalized: false,
+    });
   }
 
   // Standing forward fold with locked knees pulls on the lower back.
@@ -420,12 +496,58 @@ function evaluateSurya(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
   }
 
   const tightened = anyKnee || injury.lowerBack;
-  return conclude(frame, findings, tightened ? "Flowing safely within your injury limits." : "Smooth, controlled flow.", tightened);
+  const result = conclude(frame, findings, tightened ? "Flowing safely within your injury limits." : "Smooth, controlled flow.", tightened);
+  return !onFloor && m.facing !== null && m.facing > FACING_CAMERA_MIN ? { ...result, advisory: FRONT_ADVISORY } : result;
 }
 
 // ---------------------------------------------------------------------------
 // Desk posture
 // ---------------------------------------------------------------------------
+
+/** Shown while the user faces the camera: the neck, back and hips can only be measured from the side. */
+export const FRONT_ADVISORY = "Facing the camera, your neck and back cannot be measured. Turn side-on to check them too.";
+
+/** One hand up, or the head turned, tilted, up or down. Seen from the front and, where possible, the side. */
+function headAndHandFindings(m: PoseMetrics): Finding[] {
+  const findings: Finding[] = [];
+  const add = (cueKey: CueKey, hint: string) => findings.push({ status: "drift", cueKey, hint, personalized: false });
+  if (m.handRaised === true) add("desk_hand_raised", "Your hand is raised. Rest it on the desk.");
+  // A turned head also shifts the other two readings, so it is named first and alone.
+  if (m.headTurn !== null && m.headTurn > DESK_HEAD_TURN) add("desk_head_turned", "Your head is turned. Face forward.");
+  else {
+    if (m.headPitch !== null && m.headPitch > DESK_PITCH_UP) add("desk_looking_up", "Your chin is up. Lower it and look ahead.");
+    // From the side, a lowered head already shows as a head pushed forward.
+    if (m.headTilt !== null && m.headPitch !== null && m.headPitch < DESK_PITCH_DOWN) add("desk_looking_down", "You are looking down. Lift your head.");
+    if (m.headTilt !== null && m.headTilt > DESK_HEAD_TILT) add("desk_head_tilted", `Your head is tilted ${deg(m.headTilt)} to one side.`);
+  }
+  return findings;
+}
+
+/** Facing the camera. An ear is then never above its shoulder, so neck and back angles would be made up. */
+function evaluateDeskFront(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
+  const frame: Frame = {
+    primaryMetricLabel: "Head tilt",
+    secondaryMetricLabel: "Side lean",
+    primaryMetricValue: m.headTilt,
+    secondaryMetricValue: m.sideLean,
+    primaryJoint: "neck",
+    secondaryJoint: "hip",
+  };
+  const findings = headAndHandFindings(m);
+  if (m.sideLean !== null && m.sideLean > DESK_SIDE_LEAN) {
+    findings.push({ status: "drift", cueKey: "desk_leaning_side", hint: `Leaning ${deg(m.sideLean)} to one side. Sit straight.`, personalized: false });
+  }
+  const level = injury.shoulders ? DESK_SHOULDER_TILT_PROTECTED : DESK_SHOULDER_TILT;
+  if (m.shoulderTilt !== null && m.shoulderTilt > level) {
+    findings.push({
+      status: "drift",
+      cueKey: "desk_shoulders_uneven",
+      hint: `Shoulders are ${deg(m.shoulderTilt)} off level. Relax and level them.`,
+      personalized: injury.shoulders,
+    });
+  }
+  return { ...conclude(frame, findings, "Head and shoulders are straight.", injury.shoulders), advisory: FRONT_ADVISORY };
+}
 
 function evaluateDesk(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
   const frame: Frame = {
@@ -436,9 +558,12 @@ function evaluateDesk(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
     primaryJoint: "neck",
     secondaryJoint: "hip",
   };
-  if (m.neckLean === null && m.torsoLean === null) return notVisible(frame);
+  if ((m.neckLean === null && m.torsoLean === null) || m.headInFrame === false) {
+    return notVisible({ ...frame, primaryMetricValue: null, secondaryMetricValue: null });
+  }
+  if (m.frontOn === true) return evaluateDeskFront(m, injury);
 
-  const findings: Finding[] = [];
+  const findings = headAndHandFindings(m);
 
   if (m.neckLean !== null) {
     const limit = injury.neck ? DESK_NECK_PROTECTED : DESK_NECK;
@@ -446,8 +571,10 @@ function evaluateDesk(m: PoseMetrics, injury: InjuryProfile): FormEvaluation {
     if (status !== "good") {
       findings.push({
         status,
-        cueKey: "desk_neck_forward",
-        hint: injury.neck
+        cueKey: m.headBack ? "desk_looking_up" : "desk_neck_forward",
+        hint: m.headBack
+          ? `Head is ${deg(m.neckLean)} back. Lower your chin and look ahead.`
+          : injury.neck
           ? `Neck flagged: head is ${deg(m.neckLean)} forward. Keep it within ${deg(limit.drift)}.`
           : `Head is ${deg(m.neckLean)} forward. Bring your ears back over your shoulders.`,
         personalized: injury.neck,
@@ -526,32 +653,20 @@ export const CUE_TEXT_EN: Record<CueKey, string> = {
   squat_back_rounding: "Chest up, keep your back straighter.",
   pushup_hips_sagging: "Lift your hips, keep a straight line.",
   pushup_hips_piking: "Lower your hips into a straight line.",
+  pushup_hands_position: "Place your hands under your shoulders.",
   pushup_shoulder_depth: "Not so low, protect your shoulders.",
   surya_plank_sagging: "Hold your core, do not let your hips drop.",
   surya_fold_bend_knees: "Bend your knees a little in the fold.",
   surya_knee_too_deep: "Do not bend the knee so deep.",
+  surya_arms_bent: "Reach both arms straight up.",
+  head_out_of_line: "Keep your head in line with your back.",
   desk_neck_forward: "Bring your head back over your shoulders.",
   desk_slouching: "Sit tall and straighten your back.",
   desk_shoulders_uneven: "Level your shoulders.",
+  desk_hand_raised: "Lower your hand.",
+  desk_looking_up: "Lower your chin a little and look ahead.",
+  desk_looking_down: "Lift your head and look ahead.",
+  desk_head_turned: "Face forward.",
+  desk_head_tilted: "Hold your head straight.",
+  desk_leaning_side: "Do not lean to one side, sit straight.",
 };
-
-/**
- * A ready-made cue in the user's own script, when one of the language's three stock phrases
- * really says the same thing. Returns null otherwise, so nothing mismatched is ever spoken.
- */
-export function nativeCueFor(cueKey: CueKey, language: IndianLanguage): string | null {
-  switch (cueKey) {
-    case "good_form":
-      return language.sampleGoodCue;
-    case "squat_too_deep":
-    case "squat_knee_protect":
-    case "squat_back_rounding":
-      return language.sampleSquatCue;
-    case "desk_neck_forward":
-    case "desk_slouching":
-    case "desk_shoulders_uneven":
-      return language.samplePostureCue;
-    default:
-      return null;
-  }
-}

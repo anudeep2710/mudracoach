@@ -1,16 +1,8 @@
 import { NextRequest } from "next/server";
 import { handle, readJsonBody, requireUser } from "@/lib/http";
 import { isSupportedLanguage } from "@/lib/languages";
-import {
-  badRequest,
-  BoundedCache,
-  liveGate,
-  sarvamFetch,
-  sarvamHeaders,
-  sarvamResponse,
-  thrownFailureReason,
-  upstreamFailureReason,
-} from "@/lib/sarvam";
+import { mayuraTranslate } from "@/lib/mayura";
+import { badRequest, BoundedCache, liveGate, sarvamResponse } from "@/lib/sarvam";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 20;
@@ -70,34 +62,9 @@ export async function POST(req: NextRequest) {
     const gate = await liveGate(req, user);
     if (!gate.live) return preview(gate.reason);
 
-    try {
-      const res = await sarvamFetch(
-        "/translate",
-        {
-          method: "POST",
-          headers: sarvamHeaders(gate.apiKey, "application/json"),
-          body: JSON.stringify({
-            input: text,
-            source_language_code: source,
-            target_language_code: target,
-            model: "mayura:v1",
-            mode: "modern-colloquial",
-            enable_preprocessing: true,
-          }),
-        },
-        10000
-      );
-
-      if (!res.ok) return preview(await upstreamFailureReason("Mayura translate", res));
-
-      const data = (await res.json()) as { translated_text?: unknown } | null;
-      const translatedText = typeof data?.translated_text === "string" ? data.translated_text.trim() : "";
-      if (!translatedText) return preview("Mayura translate returned no text.");
-
-      translateCache.set(cacheKey, translatedText);
-      return respond("live", translatedText, true, false);
-    } catch (err) {
-      return preview(thrownFailureReason("Mayura translate", err));
-    }
+    const result = await mayuraTranslate(gate.apiKey, text, source, target);
+    if (!result.ok) return preview(result.reason);
+    translateCache.set(cacheKey, result.text);
+    return respond("live", result.text, true, false);
   });
 }

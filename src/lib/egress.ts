@@ -4,6 +4,7 @@
 /** The only hosts this server may call. An exact match is needed: no subdomains, no wildcards. */
 export const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   "api.sarvam.ai",
+  "api.groq.com",
   "connect.medlineplus.gov",
   "api.open-meteo.com",
   "air-quality-api.open-meteo.com",
