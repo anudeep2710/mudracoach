@@ -1,0 +1,187 @@
+{
+ "results": [
+  {
+   "test": "Haemoglobin",
+   "value": "10.8",
+   "unit": "gdl",
+   "range": "12.0 - 15.0",
+   "status": "low",
+   "statusSource": "range"
+  },
+  {
+   "test": "Total WBC count",
+   "value": "7200",
+   "unit": "journm",
+   "range": "4000 - 11000",
+   "status": "normal",
+   "statusSource": "range"
+  },
+  {
+   "test": "Platelet count",
+   "value": "2.6",
+   "unit": "lakh/mm²",
+   "range": "1.5 - 4.5",
+   "status": "normal",
+   "statusSource": "range"
+  },
+  {
+   "test": "Fasting blood glucose",
+   "value": "6.1",
+   "unit": "mgdL",
+   "range": "70 - 100",
+   "status": "low",
+   "statusSource": "range"
+  },
+  {
+   "test": "HbA1c",
+   "value": "232",
+   "unit": "%",
+   "range": "4.0 - 5.6",
+   "status": "high",
+   "statusSource": "range"
+  },
+  {
+   "test": "Total cholesterol",
+   "value": "232",
+   "unit": "mgdL",
+   "range": "< 200",
+   "status": "high",
+   "statusSource": "range"
+  },
+  {
+   "test": "LDL cholesterol",
+   "value": "151",
+   "unit": "mgdL",
+   "range": "< 100",
+   "status": "high",
+   "statusSource": "range"
+  },
+  {
+   "test": "HDL cholesterol",
+   "value": "38",
+   "unit": "mgdL",
+   "range": "> 50",
+   "status": "low",
+   "statusSource": "range"
+  },
+  {
+   "test": "Triglycerides",
+   "value": "14",
+   "unit": "mgdL",
+   "range": "< 150",
+   "status": "normal",
+   "statusSource": "range"
+  },
+  {
+   "test": "Vitamin D (25-OH)",
+   "value": "182",
+   "unit": "pgmL",
+   "range": "30 - 100",
+   "status": "high",
+   "statusSource": "range"
+  },
+  {
+   "test": "Vitamin B12",
+   "value": "5.9",
+   "unit": "ug/mL",
+   "range": "0.4 - 4.0",
+   "status": "high",
+   "statusSource": "range"
+  },
+  {
+   "test": "TSH",
+   "value": "0.8",
+   "unit": "mgdL",
+   "range": "0.6 - 1.1",
+   "status": "normal",
+   "statusSource": "range"
+  },
+  {
+   "test": "Serum creatinine",
+   "value": "6.4",
+   "unit": "mgdL",
+   "range": "2.6 - 6.0",
+   "status": "high",
+   "statusSource": "range"
+  },
+  {
+   "test": "Uric acid",
+   "value": "31",
+   "unit": "UL",
+   "range": "7 - 35",
+   "status": "normal",
+   "statusSource": "range"
+  }
+ ],
+ "droppedRows": 0,
+ "summary": "Haemoglobin, Fasting blood glucose, HDL cholesterol, Vitamin D (25-OH), Vitamin B12, और Serum creatinine कम या ज्यादा हैं।",
+ "improve": [
+  {
+   "text": "लौह युक्त शाकाहारी भोजन जैसे पालक, गुड़, और चने का सेवन बढ़ाएं।",
+   "basedOn": "Haemoglobin low"
+  },
+  {
+   "text": "दिन में नियमित और संतुलित शाकाहारी भोजन लें, जैसे दलिया या ओट्स, ताकि ऊर्जा बनी रहे।",
+   "basedOn": "Fasting blood glucose low"
+  },
+  {
+   "text": "नट्स, बीज और स्वस्थ वसा वाले खाद्य पदार्थ शामिल करें।",
+   "basedOn": "HDL cholesterol low"
+  },
+  {
+   "text": "धूप में समय बिताएं और विटामिन डी युक्त खाद्य पदार्थ सीमित करें।",
+   "basedOn": "Vitamin D (25-OH) high"
+  },
+  {
+   "text": "दूध, दही या फोर्टिफाइड खाद्य पदार्थ अपनी डाइट में शामिल करें।",
+   "basedOn": "Vitamin B12 high"
+  }
+ ],
+ "exercises": [
+  {
+   "text": "हल्के वजन के साथ Goblet squat 3 सेट x 10 रेप्स, हफ्ते में 3 बार करें।",
+   "basedOn": "Haemoglobin low",
+   "exercise": "Goblet squat"
+  },
+  {
+   "text": "स्थानीय जिम में Barbell squat 3 सेट x 8 रेप्स, हफ्ते में 2 बार करें।",
+   "basedOn": "Total cholesterol high",
+   "exercise": "Barbell squat"
+  },
+  {
+   "text": "स्थानीय जिम में Dumbbell shoulder press 3 सेट x 10 रेप्स, हफ्ते में 2 बार करें।",
+   "basedOn": "LDL cholesterol high",
+   "exercise": "Dumbbell shoulder press"
+  },
+  {
+   "text": "स्थानीय जिम में Plank 3 सेट x 30 सेकंड, हफ्ते में 2 बार करें।",
+   "basedOn": "Serum creatinine high",
+   "exercise": "Plank"
+  },
+  {
+   "text": "स्थानीय जिम में Dumbbell bent-over row 3 सेट x 10 रेप्स, हफ्ते में 2 बार करें।",
+   "basedOn": "Total cholesterol high",
+   "exercise": "Dumbbell bent-over row"
+  }
+ ],
+ "tips": [
+  {
+   "text": "पर्याप्त मात्रा में पानी पिएं।",
+   "basedOn": "Serum creatinine high"
+  },
+  {
+   "text": "तनाव कम करने के लिए शाम को टहलने जाएं।",
+   "basedOn": "HbA1c high"
+  },
+  {
+   "text": "सोने का समय नियमित रखें।",
+   "basedOn": "HbA1c high"
+  }
+ ],
+ "askDoctor": [
+  "HbA1c 232% और Fasting blood glucose 6.1 mgdL के बीच क्या संबंध है?",
+  "Serum creatinine 6.4 mgdL के कारण किडनी पर कोई असर तो नहीं?",
+  "Vitamin D (25-OH) 182 pgmL और Vitamin B12 5.9 ug/mL के लिए क्या कदम उठाएं?",
+  "Total cholesterol 232 mgdL और LDL cholesterol 151 mgdL के लिए डाइट में क्या बदलाव करें?"
+ ]
+}

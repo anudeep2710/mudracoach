@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Mic, Play, RefreshCw, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
+import { Camera, CameraOff, Mic, Play, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
 import type { UseCoachResult } from "@/hooks/useCoach";
-import { LiveFigure, LivePanel, LiveTopBar, RestCountdown, VoiceLanguageSelect } from "@/components/LiveWorkout";
+import { FormBand, LiveFigure, LivePanel, LiveTopBar, RestCountdown, VoiceLanguageSelect } from "@/components/LiveWorkout";
 import DailyTargetBar from "@/components/DailyTargetBar";
 import RestTimer from "@/components/RestTimer";
 import TodayPanel from "@/components/TodayPanel";
@@ -30,6 +30,10 @@ import {
 } from "@/lib/setPrefs";
 import { playRepChime } from "@/lib/sound";
 import type { DocumentScan, UserProfile, UserQuota } from "@/lib/types";
+
+/** Marks the extra history entry that lets Back be asked about before it ends a set. */
+const BACK_GUARD = "mudracoachSet";
+const onGuard = () => Boolean((window.history.state as Record<string, unknown> | null)?.[BACK_GUARD]);
 
 /** How long a tip stays on the full-screen set. */
 const LIVE_TIP_MS = 12_000;
@@ -247,10 +251,15 @@ export default function SpotterWorkspace({
   const [prefs, setPrefs] = useState<SetPrefs>(NO_SET_PREFS);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  // An answer from the coach is inside "More" on a phone, so it opens when there is one to read.
+  useEffect(() => {
+    if (coach.coach) setMoreOpen(true);
+  }, [coach.coach]);
   useEffect(() => {
     const saved = readSetPrefs();
     setPrefs(saved);
-    setPrefsOpen(saved.targetReps > 0 || saved.restSeconds > 0);
+    setPrefsOpen(saved.restSeconds > 0);
     setTipOpen(!framingTipDismissed());
   }, []);
   const changePrefs = (patch: Partial<SetPrefs>) => {
@@ -258,6 +267,15 @@ export default function SpotterWorkspace({
     if (next.targetReps === 0) next.autoSave = false;
     setPrefs(next);
     writeSetPrefs(next);
+  };
+
+  // Open by itself before the first set, and whenever the user asks for it.
+  const [setupAsked, setSetupAsked] = useState(false);
+  const setupOpen = setupAsked || (tipOpen && coach.stats?.totalSessions === 0);
+  const closeSetup = () => {
+    dismissFramingTip();
+    setTipOpen(false);
+    setSetupAsked(false);
   };
 
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
@@ -358,20 +376,20 @@ export default function SpotterWorkspace({
   };
 
   const prefsSummary = [
-    prefs.targetReps > 0 ? (isDesk ? `${HOLD_TARGET_SECONDS}s hold` : `${prefs.targetReps} reps`) : null,
     prefs.restSeconds > 0 ? `${prefs.restSeconds}s rest` : null,
     prefs.autoSave ? "auto-save" : null,
   ].filter(Boolean);
 
-  // --- The set on a phone: the camera takes the whole screen -----------------
+  // --- The set: the camera takes the whole screen, on a phone and on a laptop ---
 
   const smallScreen = useMediaQuery(SMALL_SCREEN);
-  const immersive = smallScreen && engine.camera !== "off";
+  const immersive = engine.camera !== "off";
   useWakeLock(engine.camera !== "off");
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const nothingToSave = liveCount === 0 || (isDesk && holdSaved);
   useEffect(() => {
-    if (!immersive) setConfirmLeave(false);
-  }, [immersive]);
+    if (!immersive || nothingToSave) setConfirmLeave(false);
+  }, [immersive, nothingToSave]);
   // A tip is about the moment it was given, so it leaves the set after a while, and a correction leaves as
   // soon as the form is right again. The page itself keeps the last one for later.
   const [tipFresh, setTipFresh] = useState(false);
@@ -386,9 +404,35 @@ export default function SpotterWorkspace({
   const sameFault = !coach.voiceCue?.cueKey || coach.voiceCue.cueKey === telemetry.cueKey;
   const liveTip = coach.voiceCue && tipFresh && (!coach.voiceCue.auto || (stillWrong && sameFault)) ? coach.voiceCue.text : null;
   const stopRequested = () => {
-    if (liveCount > 0 && !(isDesk && holdSaved)) setConfirmLeave(true);
-    else engine.stopCamera();
+    if (nothingToSave) engine.stopCamera();
+    else setConfirmLeave(true);
   };
+  // The Back button or gesture asks the same question. While the camera runs, one extra history entry with the
+  // same address takes the Back press, so the screen stays and the count is still there to save.
+  const stopRequestedRef = useRef(stopRequested);
+  stopRequestedRef.current = stopRequested;
+  const nothingToSaveRef = useRef(nothingToSave);
+  nothingToSaveRef.current = nothingToSave;
+  const guardedRef = useRef(false);
+  useEffect(() => {
+    const addGuard = () => window.history.pushState({ [BACK_GUARD]: true }, "", window.location.href);
+    if (!immersive) {
+      // Stopped by a button: take the extra entry away again, so Back works as usual.
+      if (guardedRef.current && onGuard()) window.history.back();
+      guardedRef.current = false;
+      return;
+    }
+    guardedRef.current = true;
+    if (!onGuard()) addGuard();
+    const address = window.location.href;
+    const onBack = () => {
+      if (onGuard() || window.location.href !== address) return;
+      if (!nothingToSaveRef.current) addGuard();
+      stopRequestedRef.current();
+    };
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, [immersive, exercise]);
   const saveAndStop = async () => {
     if (savingSetRef.current) return;
     savingSetRef.current = true;
@@ -415,7 +459,7 @@ export default function SpotterWorkspace({
       : source.state === "writing"
       ? "Groq is writing your warnings"
       : byGroq === false || source.state !== "groq"
-      ? "Ready-made sentence"
+      ? "Ready-made sentence · Sarvam Bulbul voice"
       : "Groq's warnings are ready";
   const voiceCredit = coach.voiceCue && !coach.voiceCue.auto && !coach.voiceCue.wordedBy ? null : credit(coach.voiceCue ? coach.voiceCue.wordedBy === "groq" : null);
   const screenCredit = credit(coach.isGroqLine(shownCue) || (liveTip !== null && coach.voiceCue?.wordedBy === "groq") ? true : stillWrong ? false : null);
@@ -491,26 +535,23 @@ export default function SpotterWorkspace({
     </section>
   );
 
-  const cameraProblem = engine.cameraError && (
+  const cameraProblem = smallScreen && engine.cameraError && (
     <div role="alert" className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
       <span className="dot mt-1.5" data-tone="warn" />
       <span>{engine.cameraError}</span>
     </div>
   );
 
-  const framingTip = tipOpen && coach.stats?.totalSessions === 0 && (
+  const setupSteps = setupOpen && (
     <section aria-label="Set up your camera" className="card flex items-start justify-between gap-3 px-4 py-3">
       <ol className="list-decimal space-y-1 pl-4 text-[13px] text-ink-2">
-        <li>Prop your phone at about knee height, two to three metres away.</li>
+        <li>Prop your {smallScreen ? "phone" : "laptop or phone"} at about knee height, two to three metres away.</li>
         <li>Turn side-on, with your whole body from head to feet in the frame.</li>
         <li>Use a well-lit spot and keep other people out of the frame.</li>
       </ol>
       <button
         type="button"
-        onClick={() => {
-          dismissFramingTip();
-          setTipOpen(false);
-        }}
+        onClick={closeSetup}
         className="btn btn-ghost btn-sm btn-square -mr-2 shrink-0"
         aria-label="Dismiss camera setup tip"
       >
@@ -522,7 +563,6 @@ export default function SpotterWorkspace({
   const context = [
     `Cues in ${language.name}`,
     user.injuryFlags.length > 0 ? `Focus area: ${lowerList(user.injuryFlags)}` : null,
-    user.activePhysioNote ? "Physio note active" : null,
   ].filter(Boolean);
 
   const replyAlreadyInLang =
@@ -540,260 +580,8 @@ export default function SpotterWorkspace({
   const cueText =
     coach.voiceCue?.text || `Tap Check form or speak in ${language.name} for a cue`;
 
-  return (
-    <div className="flex flex-col gap-6 max-lg:gap-4" data-live-workout={immersive || undefined}>
-      {!smallScreen && <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />}
-      {!smallScreen && <DailyTargetBar user={user} sessions={coach.sessions} />}
-
-      {/* Title names the context: the exercise being spotted */}
-      <div className="flex flex-col justify-between gap-4 max-lg:gap-3 md:flex-row md:items-end">
-        <div>
-          <h1 className="page-title">{sentenceCase(exercise)}</h1>
-          <p className="page-sub">
-            {context.join(" · ")}
-            {context.length === 1 && ". Prop your phone against your water bottle and step back"}
-          </p>
-        </div>
-
-        <div className="seg no-scrollbar w-full sm:w-auto sm:shrink-0 sm:flex-nowrap [&>button]:whitespace-nowrap max-sm:flex-nowrap max-sm:justify-between max-sm:overflow-x-auto max-sm:[&>button]:px-2 max-[389px]:grid max-[389px]:grid-cols-2" role="group" aria-label="Exercise">
-          {EXERCISES.map((ex) => (
-            <button key={ex} type="button" aria-pressed={ex === exercise} onClick={() => onExerciseChange(ex)}>
-              {sentenceCase(ex)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {!smallScreen && outdoorCheck}
-
-      {!smallScreen && framingTip}
-
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-        {/* The stage: the one rich moment on this screen */}
-        <div className="space-y-4 xl:col-span-8">
-          <div className={immersive ? "live-stage bg-stage" : "relative aspect-[16/10] w-full overflow-hidden rounded-2xl bg-stage"}>
-            {immersive && (
-              <LiveTopBar
-                title={sentenceCase(exercise)}
-                repSound={repSound}
-                onToggleRepSound={onToggleRepSound}
-                language={<VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />}
-                canFlip={engine.camera === "on"}
-                onFlip={() => void engine.toggleFacing()}
-                onClose={stopRequested}
-              />
-            )}
-            <video key="video" ref={engine.videoRef} className="hidden" playsInline muted />
-            <div key="picture" className={immersive ? "live-picture" : "h-full w-full"}>
-              {/* The whole picture is shown, never cropped, so the user can see whether they are in the frame. */}
-              <canvas ref={engine.canvasRef} width={640} height={360} className="h-full w-full object-contain" />
-            </div>
-            {immersive && (
-              <LivePanel
-                starting={engine.camera === "starting"}
-                figure={
-                  restEndsAt !== null ? (
-                    <LiveFigure label="Rest" value={<RestCountdown key={restEndsAt} endsAt={restEndsAt} onEnd={endRest} />} />
-                  ) : (
-                    <LiveFigure label={isDesk ? "Seconds held" : "Reps"} value={liveCount} goal={target > 0 ? String(target) : undefined} />
-                  )
-                }
-                notice={coach.notice && coach.notice.kind !== "error" ? coach.notice.text : null}
-                tone={status.tone}
-                status={status.label}
-                statusLang={nativeLang}
-                cue={liveTip}
-                cueLang={nativeLang}
-                onReplay={() => void coach.replayCue()}
-                messages={
-                  <>
-                    {advisory && <p lang={advisory.lang} className="native text-base text-stage-ink-2">{advisory.text}</p>}
-                    {micError && <p role="alert" className="text-base text-stage-ink-2">{micError}</p>}
-                    {screenCredit && <p className="text-sm text-stage-ink-2">{screenCredit}</p>}
-                    {setMessages}
-                    {unsavedNotice}
-                  </>
-                }
-                resting={restEndsAt !== null}
-                onSkipRest={() => setRestEndsAt(null)}
-                saving={coach.busy.saving}
-                onSave={() => void handleSaveSet()}
-                onReset={resetCount}
-                checking={coach.busy.evaluating}
-                onCheckForm={onCheckForm}
-                callsLeft={aiCallsLeft}
-                recording={recording}
-                transcribing={coach.busy.voice}
-                onMic={() => void toggleVoiceCommand()}
-                onDiscardRecording={discardRecording}
-                leaving={confirmLeave && liveCount > 0 ? (isDesk ? `your ${liveCount}s hold` : `${liveCount} ${liveCount === 1 ? "rep" : "reps"}`) : null}
-                onSaveAndLeave={() => void saveAndStop()}
-                onLeave={engine.stopCamera}
-                onStay={() => setConfirmLeave(false)}
-              />
-            )}
-
-            {!immersive && (
-            <div className="pointer-events-none absolute left-3 right-3 top-3 flex items-start justify-between gap-2">
-              <div className="flex flex-wrap items-stretch gap-2">
-                <div className="flex h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 text-[13px] text-stage-ink-2">
-                  <span>
-                    {engine.source === "demo" ? (
-                      <>
-                        Demo<span className="hidden sm:inline"> · sample reps</span>
-                      </>
-                    ) : (
-                      "Live camera"
-                    )}
-                  </span>
-                  <span className="figure text-sm text-stage-ink">
-                    {isDesk ? `${telemetry.holdSeconds}s` : telemetry.reps}
-                    {target > 0 && engine.source === "live" && ` / ${target}${isDesk ? "s" : ""}`}
-                  </span>
-                </div>
-
-                <div title={status.detail} className="flex min-h-8 items-center gap-2 rounded-lg border border-stage-line bg-stage-raised px-3 py-1 text-[13px] text-stage-ink">
-                  <span className="dot" data-tone={status.tone} />
-                  <span lang={nativeLang} className="native max-w-44 truncate sm:max-w-80 sm:whitespace-normal">{status.label}</span>
-                </div>
-              </div>
-
-              <div className="pointer-events-auto flex shrink-0 items-center gap-2 [&_button]:whitespace-nowrap">
-                {/* On a small screen the page header has the language, and the full-screen set has its own. */}
-                {!smallScreen && <VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />}
-                <button
-                  type="button"
-                  onClick={onToggleRepSound}
-                  className="btn btn-stage btn-sm btn-square"
-                  aria-pressed={repSound}
-                  aria-label="Rep sound"
-                  title={repSound ? "Rep sound is on: a short sound plays for each counted rep" : "Rep sound is off"}
-                >
-                  {repSound ? <Volume2 /> : <VolumeX />}
-                </button>
-                {engine.camera === "on" && (
-                  <button
-                    type="button"
-                    onClick={() => void engine.toggleFacing()}
-                    className="btn btn-stage btn-sm btn-square"
-                    title="Flip front and rear camera"
-                    aria-label="Flip camera"
-                  >
-                    <RefreshCw />
-                  </button>
-                )}
-                {engine.camera === "off" ? (
-                  <button
-                    type="button"
-                    onClick={onStartCamera}
-                    className="btn btn-stage btn-sm max-lg:hidden"
-                    aria-label="Start camera"
-                  >
-                    <Camera />
-                    <span className="sr-only sm:not-sr-only">Start camera</span>
-                  </button>
-                ) : (
-                  <button type="button" onClick={engine.stopCamera} className="btn btn-stage btn-sm">
-                    {engine.camera === "starting" ? "Starting camera" : "Stop camera"}
-                  </button>
-                )}
-              </div>
-            </div>
-            )}
-
-            {/* Spoken cue overlay on sm+ */}
-            {!immersive && (
-            <div className="absolute bottom-2 left-2 right-2 hidden items-center justify-between gap-3 rounded-lg border border-stage-line bg-stage-raised px-3 py-2 sm:flex">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs text-stage-ink-2">
-                  <Volume2 />
-                  <span>
-                    Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
-                    {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
-                  </span>
-                </div>
-                <p
-                  lang={coach.voiceCue?.text ? nativeLang : undefined}
-                  className="native mt-1 line-clamp-2 text-sm text-stage-ink"
-                >
-                  {cueText}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void coach.replayCue()}
-                disabled={!coach.voiceCue}
-                className="btn btn-stage btn-sm"
-              >
-                <Play />
-                Replay
-              </button>
-            </div>
-            )}
-          </div>
-
-          {smallScreen && !immersive && (
-            <button type="button" onClick={onStartCamera} className="btn btn-primary h-14 w-full text-base">
-              <Camera />
-              Start camera
-            </button>
-          )}
-          {/* Without a sidebar the camera comes first. A problem with it is explained right under the button. */}
-          {smallScreen && !immersive && (
-            <>
-              {cameraProblem}
-              {framingTip}
-              <DailyTargetBar user={user} sessions={coach.sessions} />
-              {outdoorCheck}
-            </>
-          )}
-
-          {/* Mobile spoken cue sits cleanly below the stage so 44 px buttons never cover the skeleton */}
-          <div className="card flex items-center justify-between gap-3 px-4 py-3 sm:hidden">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-ink-3">
-                <Volume2 className="size-3.5" />
-                <span>
-                  Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
-                  {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
-                </span>
-              </div>
-              <p lang={coach.voiceCue?.text ? nativeLang : undefined} className="native mt-1 text-sm text-ink">
-                {cueText}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void coach.replayCue()}
-              disabled={!coach.voiceCue}
-              className="btn btn-secondary btn-sm shrink-0"
-            >
-              <Play />
-              Replay
-            </button>
-          </div>
-
-          {!smallScreen && cameraProblem}
-
-          {advisory && (
-            <p className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
-              <span className="dot mt-1.5" data-tone="warn" />
-              <span lang={advisory.lang} className="native">{advisory.text}</span>
-            </p>
-          )}
-
-          {!immersive && restEndsAt !== null && (
-            <RestTimer
-              key={restEndsAt}
-              endsAt={restEndsAt}
-              onEnd={endRest}
-              onSkip={() => setRestEndsAt(null)}
-            />
-          )}
-          {!immersive && setMessages}
-          {!immersive && unsavedNotice}
-
-          {/* Degree readouts and stage actions */}
+  const formActions = (
+    <>
           <div className="flex flex-wrap items-end justify-between gap-4">
             {metrics.length === 0 ? (
               <p className="text-[13px] text-ink-3">Angles appear once you are in frame</p>
@@ -829,7 +617,7 @@ export default function SpotterWorkspace({
                   </button>
                 </>
               )}
-              <button type="button" onClick={onCheckForm} disabled={coach.busy.evaluating} className="btn btn-primary max-lg:border-control-border max-lg:bg-surface max-lg:text-ink">
+              <button type="button" onClick={onCheckForm} disabled={coach.busy.evaluating} className="btn btn-secondary">
                 {coach.busy.evaluating
                   ? "Checking"
                   : engine.source === "demo"
@@ -840,18 +628,17 @@ export default function SpotterWorkspace({
           </div>
           <p className="text-xs text-ink-3">
             {aiCallsLeft === 0
-              ? `No AI calls left right now (resets at ${quota?.resetsAt ?? "00:00 IST"}). On-device rep counting and cues still work.`
+              ? quota && quota.limitLifetime !== null && quota.usedLifetime >= quota.limitLifetime
+                ? "You have used all coach questions on this account. Rep counting and spoken corrections still work."
+                : "More coach questions tomorrow. Rep counting and spoken corrections still work."
               : aiCallsLeft !== null && aiCallsLeft <= 3
               ? `Form check uses up to 3 AI calls · ${aiCallsLeft} left right now.`
               : "Form check uses up to 3 AI calls. On-device rep counting and drift cues are always free."}
           </p>
+    </>
+  );
 
-          <details open={prefsOpen} onToggle={(e) => setPrefsOpen(e.currentTarget.open)} className="card px-4 py-3">
-            <summary className="-my-1 cursor-pointer py-2 text-sm font-medium text-ink">
-              Set target and rest timer
-              {prefsSummary.length > 0 && <span className="font-normal text-ink-2"> · {prefsSummary.join(" · ")}</span>}
-            </summary>
-            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+  const targetChoice = (
               <div className="space-y-1">
                 <div className="label" id="set-target-label">
                   {isDesk ? "Target hold" : "Target reps"}
@@ -880,6 +667,10 @@ export default function SpotterWorkspace({
                   )}
                 </div>
               </div>
+  );
+
+  const restChoice = (
+    <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1">
                 <div className="label" id="rest-label">
                   Rest after a saved set
@@ -902,12 +693,10 @@ export default function SpotterWorkspace({
                 />
                 Save the set by itself when the target is reached on the live camera
               </label>
-            </div>
-          </details>
-        </div>
+    </div>
+  );
 
-        {/* Coaching rail */}
-        <div className="space-y-4 xl:col-span-4">
+  const talkCard = (
           <section className="card space-y-4 p-5">
             <div className="flex items-center gap-4">
               <button
@@ -970,7 +759,9 @@ export default function SpotterWorkspace({
               </button>
             </div>
           </section>
+  );
 
+  const planCard = (
           <section className="card space-y-4 p-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="section-title">Coaching plan</h2>
@@ -1018,35 +809,274 @@ export default function SpotterWorkspace({
                 post-workout fuel to your profile.
               </p>
             )}
-
-            {engine.source === "live" ? (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleSaveSet()}
-                  disabled={coach.busy.saving}
-                  className="btn btn-secondary btn-lg flex-1"
-                >
-                  {coach.busy.saving ? "Saving set" : "Save set"}
-                </button>
-                <button
-                  type="button"
-                  onClick={resetCount}
-                  className="btn btn-ghost btn-lg"
-                  title="Reset rep counter"
-                >
-                  Reset count
-                </button>
-              </div>
-            ) : (
-              <p className="text-xs text-ink-3">
-                Sample reps are not saved. Choose Start camera to record and save your own set.
-              </p>
-            )}
           </section>
+  );
+
+  const startCard = (
+    <section aria-label="Start a set" className={smallScreen ? "space-y-4" : "card space-y-4 p-5"}>
+      <button type="button" onClick={onStartCamera} className="btn btn-primary h-14 w-full text-base">
+        <Camera />
+        Start camera
+      </button>
+      {/* Without a sidebar a camera problem is explained under the button. On a laptop it is in the picture. */}
+      {cameraProblem}
+      {targetChoice}
+      <button type="button" aria-expanded={setupOpen} onClick={() => (setupOpen ? closeSetup() : setSetupAsked(true))} className="btn btn-secondary btn-lg w-full">
+        {smallScreen ? "Set up my phone" : "Set up my camera"}
+      </button>
+      {setupSteps}
+      <p className="text-xs text-ink-3">The figure is a sample. Its reps are not saved.</p>
+    </section>
+  );
+
+  return (
+    <div className="flex flex-col gap-6 max-lg:gap-4" data-live-workout={immersive || undefined}>
+      {/* Title names the context: the exercise being spotted */}
+      <div className="flex flex-col justify-between gap-4 max-lg:gap-3 md:flex-row md:items-end">
+        <div>
+          <h1 className="page-title">{sentenceCase(exercise)}</h1>
+          <p className="page-sub">
+            {context.join(" · ")}
+            {context.length === 1 && !user.activePhysioNote && ". Prop your phone against your water bottle and step back"}
+          </p>
+          {user.activePhysioNote && <p className="page-sub">Physio note saved. Used in coach replies only; the camera does not follow it.</p>}
+        </div>
+
+        <div className="seg no-scrollbar w-full sm:w-auto sm:shrink-0 sm:flex-nowrap [&>button]:whitespace-nowrap max-sm:flex-nowrap max-sm:justify-between max-sm:overflow-x-auto max-sm:[&>button]:px-2 max-[389px]:grid max-[389px]:grid-cols-2" role="group" aria-label="Exercise">
+          {EXERCISES.map((ex) => (
+            <button key={ex} type="button" aria-pressed={ex === exercise} onClick={() => onExerciseChange(ex)}>
+              {sentenceCase(ex)}
+            </button>
+          ))}
         </div>
       </div>
-      {smallScreen && <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />}
+
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
+        {/* The stage: the one rich moment on this screen */}
+        <div className="min-w-0 space-y-4">
+          <div className={immersive ? "live-stage bg-stage" : "overflow-hidden rounded-2xl bg-stage"}>
+            {immersive && (
+              <LiveTopBar
+                title={sentenceCase(exercise)}
+                repSound={repSound}
+                onToggleRepSound={onToggleRepSound}
+                language={<VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />}
+                canFlip={engine.camera === "on"}
+                onFlip={() => void engine.toggleFacing()}
+                onClose={stopRequested}
+              />
+            )}
+            {immersive && <FormBand cueKey={shownCue} paused={engine.camera === "starting" ? "Starting camera" : restEndsAt !== null ? "Rest" : null} />}
+            {/* Above the picture, never over it: the whole figure has to be seen. */}
+            {!immersive && (
+              <div className="flex min-h-11 items-center gap-3 px-3 py-1.5 text-[13px] text-stage-ink">
+                <span className="shrink-0 text-stage-ink-2">
+                  Demo <span className="figure text-sm text-stage-ink">{isDesk ? `${telemetry.holdSeconds}s` : telemetry.reps}</span>
+                </span>
+                <span title={status.detail} className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="dot shrink-0" data-tone={status.tone} />
+                  <span lang={nativeLang} className="native line-clamp-2">{status.label}</span>
+                </span>
+                {!smallScreen && <VoiceLanguageSelect value={language.code} onChange={onLanguageChange} />}
+                <button
+                  type="button"
+                  onClick={onToggleRepSound}
+                  className="btn btn-stage btn-sm btn-square"
+                  aria-pressed={repSound}
+                  aria-label="Rep sound"
+                  title={repSound ? "Rep sound is on: a short sound plays for each counted rep" : "Rep sound is off"}
+                >
+                  {repSound ? <Volume2 /> : <VolumeX />}
+                </button>
+              </div>
+            )}
+            <video key="video" ref={engine.videoRef} className="hidden" playsInline muted />
+            <div key="picture" className={immersive ? "live-picture" : "relative aspect-video w-full"}>
+              {/* The whole picture is shown, never cropped, so the user can see whether they are in the frame. */}
+              <canvas ref={engine.canvasRef} width={640} height={360} className="h-full w-full object-contain" />
+              {!smallScreen && engine.cameraError && (
+                <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-stage p-6 text-center text-stage-ink">
+                  <CameraOff className="size-10 text-stage-warn" />
+                  <p className="max-w-md text-lg leading-7">{engine.cameraError}</p>
+                  <button type="button" onClick={onStartCamera} className="btn btn-live btn-lg">
+                    Try again
+                  </button>
+                </div>
+              )}
+            </div>
+            {immersive && (
+              <LivePanel
+                starting={engine.camera === "starting"}
+                figure={
+                  restEndsAt !== null ? (
+                    <LiveFigure label="Rest" value={<RestCountdown key={restEndsAt} endsAt={restEndsAt} onEnd={endRest} />} />
+                  ) : (
+                    <LiveFigure label={isDesk ? "Seconds held" : "Reps"} value={liveCount} goal={target > 0 ? String(target) : undefined} />
+                  )
+                }
+                notice={coach.notice && coach.notice.kind !== "error" ? coach.notice.text : null}
+                tone={status.tone === "stage-bad" ? "stage-warn" : status.tone}
+                status={status.label}
+                statusLang={nativeLang}
+                cue={liveTip}
+                cueLang={nativeLang}
+                onReplay={() => void coach.replayCue()}
+                messages={
+                  <>
+                    {advisory && <p lang={advisory.lang} className="native text-base text-stage-ink-2">{advisory.text}</p>}
+                    {micError && <p role="alert" className="text-base text-stage-ink-2">{micError}</p>}
+                    {screenCredit && <p className="text-sm text-stage-ink-2">{screenCredit}</p>}
+                    {setMessages}
+                    {unsavedNotice}
+                  </>
+                }
+                resting={restEndsAt !== null}
+                onSkipRest={() => setRestEndsAt(null)}
+                saving={coach.busy.saving}
+                onSave={() => void handleSaveSet()}
+                onReset={resetCount}
+                checking={coach.busy.evaluating}
+                onCheckForm={onCheckForm}
+                callsLeft={aiCallsLeft}
+                recording={recording}
+                transcribing={coach.busy.voice}
+                onMic={() => void toggleVoiceCommand()}
+                onDiscardRecording={discardRecording}
+                leaving={confirmLeave && !nothingToSave ? (isDesk ? `your ${liveCount}s hold` : `${liveCount} ${liveCount === 1 ? "rep" : "reps"}`) : null}
+                onSaveAndLeave={() => void saveAndStop()}
+                onLeave={engine.stopCamera}
+                onStay={() => setConfirmLeave(false)}
+                onStop={stopRequested}
+              />
+            )}
+            {/* Spoken cue, from tablets up. On a phone it is a card below. */}
+            {!immersive && (
+            <div className="m-2 hidden items-center justify-between gap-3 rounded-lg border border-stage-line bg-stage-raised px-3 py-2 sm:flex">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs text-stage-ink-2">
+                  <Volume2 />
+                  <span>
+                    Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
+                    {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
+                  </span>
+                </div>
+                <p
+                  lang={coach.voiceCue?.text ? nativeLang : undefined}
+                  className="native mt-1 line-clamp-2 text-sm text-stage-ink"
+                >
+                  {cueText}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void coach.replayCue()}
+                disabled={!coach.voiceCue}
+                className="btn btn-stage btn-sm"
+              >
+                <Play />
+                Replay
+              </button>
+            </div>
+            )}
+          </div>
+
+          {smallScreen && !immersive && startCard}
+          {smallScreen && <DailyTargetBar user={user} sessions={coach.sessions} />}
+          {smallScreen && coach.voiceCue && (
+          <div className="card flex items-center justify-between gap-3 px-4 py-3 sm:hidden">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-ink-3">
+                <Volume2 className="size-3.5" />
+                <span>
+                  Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
+                  {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
+                </span>
+              </div>
+              <p lang={coach.voiceCue?.text ? nativeLang : undefined} className="native mt-1 text-sm text-ink">
+                {cueText}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void coach.replayCue()}
+              disabled={!coach.voiceCue}
+              className="btn btn-secondary btn-sm shrink-0"
+            >
+              <Play />
+              Replay
+            </button>
+          </div>
+          )}
+
+          {advisory && (
+            <p className="card flex items-start gap-2 px-4 py-3 text-[13px] text-ink">
+              <span className="dot mt-1.5" data-tone="warn" />
+              <span lang={advisory.lang} className="native">{advisory.text}</span>
+            </p>
+          )}
+
+          {!immersive && restEndsAt !== null && (
+            <RestTimer
+              key={restEndsAt}
+              endsAt={restEndsAt}
+              onEnd={endRest}
+              onSkip={() => setRestEndsAt(null)}
+            />
+          )}
+          {!immersive && setMessages}
+          {!immersive && unsavedNotice}
+
+          {!smallScreen && formActions}
+          {!smallScreen && (
+            <details open={prefsOpen} onToggle={(e) => setPrefsOpen(e.currentTarget.open)} className="card px-4 py-3">
+              <summary className="-my-1 cursor-pointer py-2 text-sm font-medium text-ink">
+                Rest timer and auto-save
+                {prefsSummary.length > 0 && <span className="font-normal text-ink-2"> · {prefsSummary.join(" · ")}</span>}
+              </summary>
+              <div className="mt-3">{restChoice}</div>
+            </details>
+          )}
+        </div>
+
+        {!smallScreen && (
+          <div className="space-y-4">
+            {startCard}
+            {talkCard}
+            {planCard}
+          </div>
+        )}
+      </div>
+
+      {smallScreen ? (
+        <>
+          {/* Speaking to the spotter is the app's main Sarvam feature, so it stays in view on phones too. */}
+          {talkCard}
+          <details open={moreOpen} onToggle={(e) => setMoreOpen(e.currentTarget.open)} className="card px-4">
+            <summary className="cursor-pointer py-3 text-base font-medium text-ink">
+              More
+              <span className="block text-[13px] font-normal text-ink-2">
+                Coaching plan, form check, rest timer, your week and last report
+              </span>
+            </summary>
+            <div className="space-y-4 pb-4">
+              {planCard}
+              {formActions}
+              {restChoice}
+              {outdoorCheck}
+              <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />
+            </div>
+          </details>
+          <p className="text-xs text-ink-3">
+            Voice cues in <span lang={nativeLang}>{language.nativeName}</span> · Sarvam AI
+          </p>
+        </>
+      ) : (
+        <>
+          <DailyTargetBar user={user} sessions={coach.sessions} />
+          <TodayPanel sessions={coach.sessions} scans={coach.scans} onOpenScan={onOpenScan} />
+          {outdoorCheck}
+        </>
+      )}
     </div>
   );
 }

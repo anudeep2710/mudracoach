@@ -173,7 +173,7 @@ export default function AppShell({
         Skip to content
       </a>
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 select-none flex-col border-r border-line p-3 lg:flex">
+      <aside className="app-chrome sticky top-0 hidden h-dvh w-60 shrink-0 select-none flex-col border-r border-line p-3 lg:flex">
         <div className="flex h-10 items-center px-3">
           <Wordmark onClick={() => onTabChange("spotter")} />
         </div>
@@ -210,7 +210,13 @@ export default function AppShell({
               type="button"
               onClick={() => onTabChange("profile")}
               className="nav-row"
-              title={`Resets at ${quota?.resetsAt ?? "00:00 IST"} · Rep counting and on-device cues are always free`}
+              title={
+                quota && quota.limitLifetime !== null && quota.usedLifetime >= quota.limitLifetime
+                  ? "You have used all coach questions on this account. Rep counting and spoken corrections still work."
+                  : aiCallsLeft === 0
+                  ? "More coach questions tomorrow. Rep counting and spoken corrections still work."
+                  : "Rep counting and spoken corrections are always free"
+              }
             >
               <span className="dot shrink-0" data-tone={aiCallsLeft <= 3 ? "warn" : "ok"} />
               <span className="min-w-0 flex-1 truncate">AI calls</span>

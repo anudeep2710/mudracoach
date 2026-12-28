@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { voiceForLanguage } from "@/lib/browserVoice";
-import { clipUrlFor } from "@/lib/voiceClips";
+import { clipSource, clipUrlFor, clipUrlForText, loadClips, sayRepNumber, stopRepNumber } from "@/lib/voiceClips";
 import { cleanLines, cuesFor, sharedCue, type Lines } from "@/lib/coachLines";
 import { condenseDocumentText } from "@/lib/docCondense";
 import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
@@ -288,6 +288,8 @@ export interface UseCoachResult {
   translateReply: (targetLanguageCode?: string) => Promise<void>;
   parentsCheckIn: () => Promise<void>;
   replayCue: () => Promise<void>;
+  /** Says the number of a counted rep. False when it did not, because something else is being said or it has no recording. */
+  sayRep: (reps: number, onFail: () => void) => boolean;
   /** Stops an automatic correction that is being spoken; leaves a requested reply playing. */
   stopAutoCue: () => void;
   /** Takes the automatic correction off the screen. A sentence already being spoken is heard to its end. */
@@ -527,6 +529,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   const waitingSummaryRef = useRef<(() => void) | null>(null);
 
   const stopAudio = useCallback(() => {
+    stopRepNumber();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -676,7 +679,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
       const clip = opts.cueKey && !opts.wordedBy ? clipUrlFor(opts.cueKey, languageCode) : null;
       if (!clip) return viaBrowser();
-      const audio = new Audio(clip);
+      const audio = new Audio(clipSource(clip));
       audio.playbackRate = voiceStyle(userRef.current?.coachingTone).rate;
       line.audio = audio;
       let handedOver = false;
@@ -699,6 +702,19 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     async (text: string, languageCode: string, wordedBy?: "groq"): Promise<VoiceCue | null> => {
       const forUser = userRef.current?.id ?? null;
       const gen = sessionGenRef.current;
+      // A fixed sentence is already recorded, so saying it needs no AI call.
+      const clip = clipUrlForText(text, languageCode);
+      if (clip) {
+        stopAudio();
+        const audio = new Audio(clipSource(clip));
+        audio.playbackRate = voiceStyle(userRef.current?.coachingTone).rate;
+        audioRef.current = audio;
+        const played = await audio.play().then(() => true, () => false);
+        if (sessionGenRef.current !== gen) return null;
+        const cue: VoiceCue = { text, languageCode, mode: "live", latencyMs: null, spokenBy: played ? "bulbul" : "none", ...(wordedBy ? { wordedBy } : {}) };
+        setVoiceCue(cue);
+        return cue;
+      }
       const res = await api.sarvamTts(text, languageCode);
       onUsageChangedRef.current?.();
       if (sessionGenRef.current !== gen || (userRef.current?.id ?? null) !== forUser) return null;
@@ -742,6 +758,16 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       return cue;
     },
     [markProduct, stopAudio]
+  );
+
+  const sayRep = useCallback(
+    (count: number, onFail: () => void): boolean => {
+      const line = autoCueRef.current;
+      // Some voices never report their end, so a correction counts as over after its longest time.
+      if ((line && Date.now() - line.startedAt < line.maxMs) || requestedSpeechPlaying()) return false;
+      return sayRepNumber(count, languageRef.current.code, onFail);
+    },
+    [requestedSpeechPlaying]
   );
 
   const replayCue = useCallback(async () => {
@@ -1111,6 +1137,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   const prepareWarnings = useCallback(
     async (exercise: ExerciseName, code: string): Promise<void> => {
+      loadClips(code);
       const key = linesKey(exercise, code);
       const isShown = () => languageRef.current.code === code && exerciseRef.current === exercise;
       const have = linesRef.current.get(key) ?? readSavedLines(exercise, code);
@@ -1159,7 +1186,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       const { next, told } = waysRef.current;
       if (told.has(pose.cueKey)) next[pose.cueKey] = (next[pose.cueKey] ?? 0) + 1; // said again: in another way
       told.add(pose.cueKey);
-      const line = groqLine(pose.cueKey);
+      // Groq's wording is spoken when the browser has a free voice for this language. Where it has none, the
+      // recorded Sarvam Bulbul sentence is spoken instead: at once, for no AI call. Groq's line stays on screen.
+      const code = languageRef.current.code;
+      const freeVoice =
+        typeof window !== "undefined" && "speechSynthesis" in window && voiceForLanguage(window.speechSynthesis.getVoices(), code) !== null;
+      const line = freeVoice || !clipUrlFor(pose.cueKey, code) ? groqLine(pose.cueKey) : null;
       speakAuto(line ?? cueTextFor(pose.cueKey, languageRef.current.code), languageRef.current.code, { cueKey: pose.cueKey, ...(line ? { wordedBy: "groq" as const } : {}) });
     },
     [groqLine, speakAuto]
@@ -1646,6 +1678,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     translateReply,
     parentsCheckIn,
     replayCue,
+    sayRep,
     stopAutoCue,
     clearAutoCue,
     correctForm,

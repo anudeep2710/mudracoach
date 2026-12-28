@@ -40,8 +40,10 @@ export interface Suggestion {
 
 export interface ReportInsights {
   results: LabResult[];
-  /** Rows the model returned that failed the check against the report text. */
+  /** Results on the report that could not be matched or read. While this is above 0, no all-clear may be shown. */
   droppedRows: number;
+  /** Names of those results, where they are known. */
+  unreadTests?: string[];
   summary: string;
   improve: Suggestion[];
   exercises: Suggestion[];
@@ -192,69 +194,155 @@ export function rangeBounds(range: string): { lo: number | null; hi: number | nu
   return below.length === 1 ? { lo: null, hi: Number(below[0][2]) } : { lo: Number(above[0][2]), hi: null };
 }
 
+const wordAt = (line: string, name: string) => {
+  const m = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{M}\\p{N}])`, "u").exec(line);
+  return m ? m.index : -1;
+};
+
+/** One spelling for the ways labs print the same name: Haemoglobin / Hemoglobin, Serum creatinine, Cholesterol, Total. */
+function nameKey(name: string): string {
+  const key = squash(name)
+    .replace(/haem/g, "hem")
+    .replace(/[^\p{L}\p{M}\p{N}%]+/gu, " ")
+    .replace(/(^|\s)(serum|plasma)(?=\s|$)/g, " ")
+    .replace(/^\s*s\s(?=\S)/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(total cholesterol|cholesterol total)$/.test(key) ? "cholesterol" : key;
+}
+
+/** The places on a line that can hold a test name, each with the text that follows it. */
+function labelsOn(line: string): { label: string; after: string }[] {
+  const cells = line.split("|").map((c) => c.trim());
+  const out: { label: string; after: string }[] = [];
+  cells.forEach((cell, i) => {
+    if (!/\p{L}/u.test(cell)) return;
+    const rest = cells.slice(i + 1).join(" | ");
+    out.push({ label: cell, after: rest });
+    // "Hemoglobin 8.2 g/dL": the name is what stands before the first separate number.
+    const split = /^(.*?\p{L}.*?)[\s:]+(?=[<>]?\s*\d+(?:[.,]\d+)*(?:\s|$))/u.exec(cell);
+    if (split) out.push({ label: split[1], after: `${cell.slice(split[0].length)} | ${rest}` });
+  });
+  return out;
+}
+
+/**
+ * How well a line's test name fits `name`, and the text after it. 5 is the exact printed name, 1 is the name
+ * somewhere inside a longer one. The caller uses only the best-fitting lines, so "Hemoglobin" is never
+ * compared with the value of "Mean Corpuscular Hemoglobin", nor "Creatinine" with "BUN / Creatinine ratio".
+ */
+function nameOnLine(line: string, name: string): { fit: number; after: string } | null {
+  let best: { fit: number; after: string } | null = null;
+  const offer = (fit: number, after: string) => {
+    if (!best || fit > best.fit) best = { fit, after };
+  };
+  const key = nameKey(name);
+  for (const { label, after } of labelsOn(line)) {
+    const inBrackets = [...label.matchAll(/\(([^)]*)\)/g)].map((m) => nameKey(m[1]));
+    if (squash(label) === name) offer(5, after);
+    else if (key && nameKey(label) === key) offer(4, after);
+    else if (key && (nameKey(label.replace(/\([^)]*\)/g, " ")) === key || inBrackets.includes(key))) offer(3, after);
+  }
+  const at = wordAt(line.toLowerCase(), name);
+  if (at >= 0) offer(at === 0 ? 2 : 1, line.slice(at + name.length));
+  return best;
+}
+
+/** The name on a line that reads as a result row (name, number, then a plain range or a unit), or "". */
+function resultRowName(line: string): string {
+  const cells = line.split("|").map((c) => c.trim());
+  const isValue = (c: string) => /^[<>]?\s*\d[\d,]*(?:\.\d+)?\s*(?:h|l|high|low|\*)?$/i.test(c);
+  for (let i = 0; i + 2 < cells.length; i++) {
+    if (!/\p{L}{2}/u.test(cells[i]) || CONDITIONAL.test(cells[i]) || !isValue(cells[i + 1])) continue;
+    const later = cells.slice(i + 2);
+    if (later.some((c) => rangeBounds(c) !== null || /^(%|[^\s\d]*\/[^\s]+)$/.test(c))) return cells[i];
+  }
+  const plain = cells.length === 1 ? /^(\p{L}.*?)[\s:]+[<>]?\d[\d,]*(?:\.\d+)?\s+(?:%|[^\s\d]*\/\S+)\s+(.+)$/u.exec(line.trim()) : null;
+  return plain && plain[1].length <= 60 && !CONDITIONAL.test(plain[1]) && rangeBounds(plain[2]) ? plain[1] : "";
+}
+
 /**
  * Keeps the rows that really are in the report, and gives each a status.
  * A row is kept only when its test name appears in the text and its value stands on that line. Only when
  * the name's line carries no number at all are the next two lines searched (some labs print the value
  * under the name); otherwise a neighbouring test's value could be taken for this one.
  * The range must stand in the same few lines, or it is treated as not printed.
+ * Every row that is not kept is counted and named, including result rows the model left out.
  */
-export function verifyRows(parsed: Record<string, unknown> | null, reportText: string): { results: LabResult[]; droppedRows: number } {
-  const lines = reportText.split(/\r?\n/).map((l) => l.replace(/\s+/g, " "));
-  const lower = lines.map((l) => l.toLowerCase());
+export function verifyRows(
+  parsed: Record<string, unknown> | null,
+  reportText: string
+): { results: LabResult[]; droppedRows: number; unreadTests: string[] } {
+  const lines = reportText.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim());
   const seen = new Set<string>();
   const results: LabResult[] = [];
-  let droppedRows = 0;
+  /** Lines that belong to a row already kept or already counted as unread. */
+  const covered = new Set<number>();
+  const conflicting: string[] = [];
+  const unmatched: { name: string; value: string }[] = [];
 
   for (const row of rawRows(parsed)) {
     const bareRaw = row.value.replace(/^[<>]\s*/, "");
     const bare = stripThousandsCommas(bareRaw);
     const name = squash(row.test);
     if (name.length < 2 || !/\p{L}/u.test(name) || !NUMBER.test(bare)) {
-      droppedRows++;
+      unmatched.push({ name: row.test, value: bare });
       continue;
     }
     let valueLine = "";
     let rangeScope = "";
-    let matchCount = 0;
     const distinctLineValues = new Set<string>();
+    const found = lines.map((line, i) => ({ i, on: nameOnLine(line, name) }));
 
-    for (let i = 0; i < lower.length; i++) {
-      if (!lower[i].includes(name)) continue;
-      // On the name's own line, look only after the name, so a digit inside the name (B12) is not the value.
-      const after = lines[i].slice(lower[i].indexOf(name) + name.length);
-      const next1 = lines[i + 1] ?? "";
-      const next2 = lines[i + 2] ?? "";
-      // Only treat the following line as a range continuation if it does not look like a new test row
-      // (a line starting with letters followed by a measured value and a unit).
-      const looksLikeNewTestRow = (ln: string) =>
-        /^\s*\p{L}[\p{L}\s().-]{2,}\s+[<>]?\d+(?:\.\d+)?/u.test(ln);
+    for (const fit of [5, 4, 3, 2, 1]) {
+      const used: number[] = [];
+      for (const { i, on } of found) {
+        if (!on || on.fit !== fit) continue;
+        // On the name's own line, look only after the name, so a digit inside the name (B12) is not the value.
+        const after = on.after;
+        const next1 = lines[i + 1] ?? "";
+        const next2 = lines[i + 2] ?? "";
+        // Only treat the following line as a range continuation if it does not look like a new test row
+        // (a line starting with letters followed by a measured value and a unit).
+        const looksLikeNewTestRow = (ln: string) =>
+          /^\s*\p{L}[\p{L}\s().-]{2,}\s+[<>]?\d+(?:\.\d+)?/u.test(ln) || resultRowName(ln) !== "";
 
-      if (hasNumber(after, bare)) {
-        matchCount++;
-        distinctLineValues.add(bare);
-        valueLine = after;
-        rangeScope = looksLikeNewTestRow(next1) ? after : `${after} ${next1}`;
-      } else if (!/\d/.test(after) && hasNumber(next1, bare)) {
-        matchCount++;
-        distinctLineValues.add(bare);
-        valueLine = next1;
-        rangeScope = looksLikeNewTestRow(next2) ? next1 : `${next1} ${next2}`;
-      } else if (!/\d/.test(after) && !/\d/.test(next1) && hasNumber(next2, bare)) {
-        matchCount++;
-        distinctLineValues.add(bare);
-        valueLine = next2;
-        rangeScope = next2;
-      } else if (/\d/.test(after)) {
-        // Same test name appears on another line with a different number; record for ambiguity check.
-        const firstNum = after.match(/\d+(?:\.\d+)?/);
-        if (firstNum) distinctLineValues.add(firstNum[0]);
+        if (hasNumber(after, bare)) {
+          distinctLineValues.add(bare);
+          valueLine = after;
+          rangeScope = looksLikeNewTestRow(next1) ? after : `${after} ${next1}`;
+          used.push(i);
+        } else if (!/\d/.test(after) && hasNumber(next1, bare)) {
+          distinctLineValues.add(bare);
+          valueLine = next1;
+          rangeScope = looksLikeNewTestRow(next2) ? next1 : `${next1} ${next2}`;
+          used.push(i, i + 1);
+        } else if (!/\d/.test(after) && !/\d/.test(next1) && hasNumber(next2, bare)) {
+          distinctLineValues.add(bare);
+          valueLine = next2;
+          rangeScope = next2;
+          used.push(i, i + 2);
+        } else if (/\d/.test(after)) {
+          // Same test name appears on another line with a different number; record for ambiguity check.
+          const firstNum = stripThousandsCommas(after).match(/\d+(?:\.\d+)?/);
+          if (firstNum) distinctLineValues.add(firstNum[0]);
+          used.push(i);
+        }
+      }
+      // A better-fitting line that carries a number settles it; looser fits belong to other tests.
+      if (distinctLineValues.size > 0) {
+        used.forEach((i) => covered.add(i));
+        break;
       }
     }
 
-    // Drop rows that do not match, or where the same test name has conflicting measured values in the report.
-    if (!valueLine || matchCount === 0 || distinctLineValues.size > 1) {
-      droppedRows++;
+    if (distinctLineValues.size === 0) {
+      unmatched.push({ name: row.test, value: bare });
+      continue;
+    }
+    // Drop rows where the same test name has conflicting measured values in the report.
+    if (!valueLine || distinctLineValues.size > 1) {
+      conflicting.push(row.test);
       continue;
     }
     if (seen.has(name)) continue;
@@ -296,32 +384,166 @@ export function verifyRows(parsed: Record<string, unknown> | null, reportText: s
     results.push({ test: row.test.slice(0, 80), value: row.value.slice(0, 20), unit: verifiedUnit.slice(0, 20), range: range.slice(0, 80), status, statusSource });
     if (results.length >= MAX_ROWS) break;
   }
-  return { results, droppedRows };
+
+  // Result rows printed on the report that no kept or counted row stands for.
+  const missed: string[] = [];
+  lines.forEach((line, i) => {
+    const name = covered.has(i) ? "" : resultRowName(line);
+    if (!name) return;
+    missed.push(name);
+    // The model returned this row under a name that is not on the report: count it once, by its printed name.
+    const same = unmatched.findIndex((u) => NUMBER.test(u.value) && hasNumber(line, u.value));
+    if (same >= 0) unmatched.splice(same, 1);
+  });
+
+  const unread = [...conflicting, ...unmatched.map((u) => u.name), ...missed];
+  return { results, droppedRows: unread.length, unreadTests: unreadNames(unread) };
 }
 
+function unreadNames(names: unknown[]): string[] {
+  const out = new Map<string, string>();
+  for (const n of names) {
+    const name = typeof n === "string" ? n.trim().slice(0, 80) : "";
+    if (/\p{L}/u.test(name) && !out.has(squash(name))) out.set(squash(name), name);
+  }
+  return [...out.values()].slice(0, 40);
+}
+
+/** "We could not read 2 results. Check the paper. Not read: Hemoglobin, Creatinine." Empty when all were read. */
+export function unreadSentence(insights: Pick<ReportInsights, "droppedRows" | "unreadTests">): string {
+  const n = insights.droppedRows;
+  if (n <= 0) return "";
+  const names = insights.unreadTests ?? [];
+  return `We could not read ${n} ${n === 1 ? "result" : "results"}. Check the paper.${names.length ? ` Not read: ${names.join(", ")}.` : ""}`;
+}
+
+// --- values that look misread -----------------------------------------------------
+
+export const MISREAD_LABEL = "Looks misread: check the paper";
+export const MISREAD_SENTENCE = "Some values look misread. Take a clearer photo, or check these against the paper.";
+
+interface PlausibleTest {
+  test: RegExp;
+  /** The units `min` and `max` are in. */
+  units: string[];
+  /** Other units labs really use for this test. The limits are not applied to them. */
+  otherUnits?: string[];
+  min: number;
+  max: number;
+  /** The highest lower limit a real printed range has in `units`. A range above it belongs to another test. */
+  rangeStartsBelow?: number;
+}
+
+// Limits no living person's result crosses, not healthy limits. A dangerous but possible value (glucose 480,
+// potassium 7.1) must stay High or Low, never "misread".
+const PLAUSIBLE: PlausibleTest[] = [
+  { test: /\bhba1c\b|\ba1c\b|\b(glycated|glycosylated) hemoglobin\b/, units: ["%"], otherUnits: ["mmolmol"], min: 2, max: 20 },
+  { test: /\bglucose\b|\bblood sugar\b/, units: ["mgdl"], otherUnits: ["mmoll"], min: 20, max: 2000 },
+  { test: /^(hemoglobin|hb|hgb)( (hb|hgb))?$/, units: ["gdl"], otherUnits: ["gl", "mmoll"], min: 1, max: 27 },
+  { test: /^(?!.*\b1 25\b).*\bvitamin d\d?\b/, units: ["ngml", "ugl"], otherUnits: ["nmoll"], min: 1, max: 500 },
+  { test: /\bvitamin b ?12\b|\bcobalamin\b/, units: ["pgml", "ngl"], otherUnits: ["pmoll", "ngml", "ugl"], min: 20, max: 100000 },
+  { test: /\btsh\b|\bthyroid stimulating hormone\b/, units: ["uiuml", "miul", "uuml", "mul", "miuml"], min: 0, max: 2000 },
+  { test: /^creatinine$/, units: ["mgdl"], otherUnits: ["umoll", "mmoll", "mgl"], min: 0.05, max: 60, rangeStartsBelow: 2 },
+  { test: /^uric acid$/, units: ["mgdl"], otherUnits: ["umoll", "mmoll"], min: 0.1, max: 30 },
+  { test: /\bcholesterol\b|^(ldl|hdl)( c)?$/, units: ["mgdl"], otherUnits: ["mmoll"], min: 2, max: 2500 },
+  { test: /\btriglycerides?\b/, units: ["mgdl"], otherUnits: ["mmoll"], min: 5, max: 25000 },
+  { test: /^sodium( na)?$/, units: ["mmoll", "meql"], min: 80, max: 220 },
+  { test: /^potassium( k)?$/, units: ["mmoll", "meql"], min: 0.8, max: 20 },
+];
+
+/** Units plain enough to tell apart. Anything else may be a printing or reading slip and is ignored. */
+const KNOWN_UNITS = new Set([
+  "%", "mgdl", "gdl", "gl", "mgl", "ngml", "pgml", "ngl", "ugml", "ugdl", "ugl", "ul", "iul", "uiuml", "uuml", "miul", "mul", "miuml",
+  "mmoll", "umoll", "nmoll", "pmoll", "meql", "mmolmol",
+]);
+
+function unitKey(unit: string): string {
+  const u = unit.toLowerCase().replace(/[µμ]/g, "u").replace(/mcg/g, "ug").replace(/\bgms?\b/g, "g").replace(/\s+/g, "");
+  if (u === "mg%") return "mgdl";
+  if (u === "g%") return "gdl";
+  const key = u === "%" ? u : u.replace(/[^a-z]/g, "");
+  return KNOWN_UNITS.has(key) ? key : "";
+}
+
+/**
+ * True when a result cannot be right as read: a value no person has, a unit or range that belongs to another
+ * test, or a value ten times outside a narrow printed range. Worked out from the result itself, so scans saved
+ * before this check are covered too.
+ */
+export function isMisread(r: Pick<LabResult, "test" | "value" | "unit" | "range">): boolean {
+  const value = Number(stripThousandsCommas(r.value).replace(/^[<>]\s*/, ""));
+  if (!Number.isFinite(value)) return false;
+  const bounds = rangeBounds(r.range);
+  const key = nameKey(r.test);
+  const known = /\b(urine|urinary|csf|fluid|stool|ratio|average|tolerance|phosphate)\b/.test(key) ? undefined : PLAUSIBLE.find((p) => p.test.test(key));
+  if (known) {
+    const unit = unitKey(r.unit);
+    if (unit && known.otherUnits?.includes(unit)) return false;
+    if (unit && !known.units.includes(unit)) return true;
+    const rangeElsewhere =
+      bounds !== null &&
+      ((bounds.hi !== null && bounds.hi < known.min) ||
+        (bounds.lo !== null && bounds.lo > known.max) ||
+        (known.rangeStartsBelow !== undefined && bounds.lo !== null && bounds.lo > known.rangeStartsBelow));
+    // With no readable unit, such a range most likely means another unit (glucose in mmol/L), not a misread.
+    if (rangeElsewhere) return unit !== "";
+    return value < known.min || value > known.max;
+  }
+  // Any other test: only where the printed range is narrow, because many tests really do rise a hundredfold.
+  if (bounds && bounds.lo !== null && bounds.hi !== null && bounds.lo > 0 && bounds.hi <= bounds.lo * 2) {
+    return value > bounds.hi * 10 || value < bounds.lo / 10;
+  }
+  return false;
+}
+
+/** The results that are Low or High and can be believed. A value that looks misread is never one of them. */
 export function outOfRange(results: LabResult[]): LabResult[] {
-  return results.filter((r) => r.status === "low" || r.status === "high");
+  return results.filter((r) => (r.status === "low" || r.status === "high") && !isMisread(r));
+}
+
+/** Takes out advice and questions that rest on a value that looks misread. */
+function withoutMisreadAdvice(insights: ReportInsights): ReportInsights {
+  const bad = insights.results.filter(isMisread).flatMap((r) => {
+    const full = squash(r.test);
+    return [full, squash(full.replace(/\([^)]*\)/g, " "))].filter((n) => n.length >= 3);
+  });
+  if (bad.length === 0) return insights;
+  const keep = (s: Suggestion) => {
+    const said = squash(s.basedOn.toLowerCase().replace(/\b(low|high)\b/g, ""));
+    return !bad.some((n) => squash(s.text).includes(n) || (said.length >= 3 && (said.includes(n) || n.includes(said))));
+  };
+  return {
+    ...insights,
+    // The summary names results, so it cannot be trusted once one of them is in doubt.
+    summary: "",
+    improve: insights.improve.filter(keep),
+    exercises: insights.exercises.filter(keep),
+    tips: insights.tips.filter(keep),
+    askDoctor: insights.askDoctor.filter((q) => !bad.some((n) => squash(q).includes(n))),
+  };
 }
 
 /** One line per result, e.g. "Vitamin D: 13.8 ng/mL, low (range 30 - 100)". */
 export function resultLine(r: LabResult): string {
-  const status = r.status === "low" ? "low" : r.status === "high" ? "high" : r.status === "normal" ? "in range" : "range not read";
+  const status = isMisread(r) ? "looks misread" : r.status === "low" ? "low" : r.status === "high" ? "high" : r.status === "normal" ? "in range" : "range not read";
   return `${r.test}: ${r.value}${r.unit ? " " + r.unit : ""}, ${status}${r.range ? ` (range ${r.range})` : ""}`;
 }
 
 // --- 4. suggestions ------------------------------------------------------------
 
-export function suggestionMessages(args: { results: LabResult[]; profile: string; languageName: string }): { system: string; user: string } {
+export function suggestionMessages(args: { results: LabResult[]; profile: string; languageName: string; unread?: number }): { system: string; user: string } {
   const facts = outOfRange(args.results)
     .slice(0, 15)
     .filter((r) => r.reference)
     .map((r) => `- ${r.test}: ${r.reference!.summary}`)
     .join("\n");
   const flagged = outOfRange(args.results).slice(0, 15);
-  const inRange = args.results.filter((r) => r.status === "normal").length;
+  const believed = args.results.filter((r) => !isMisread(r));
+  const inRange = believed.filter((r) => r.status === "normal").length;
+  const notRead = (args.unread ?? 0) + args.results.length - believed.length;
   const findings = flagged.length
     ? flagged.map((r) => `- ${resultLine(r)}`).join("\n")
-    : "- No result is outside its printed range.";
+    : "- No result that could be read is outside its printed range.";
   return {
     system: `You are MudraCoach, an India-first fitness and home-food coach. A user has scanned a lab report.
 You are not a doctor. You give general fitness, food and lifestyle suggestions only.
@@ -341,13 +563,14 @@ Return ONLY valid JSON with these keys:
 
 Rules:
 - Outside the printed range is not always a problem. For some markers a low value (for example LDL, ApoB, triglycerides, CRP) or a high value (for example HDL) is usually favourable: say so plainly, give no advice to "correct" it, and never advise moving a marker in the unfavourable direction.
+- Never say or suggest that the results are fine, normal, healthy or safe overall.
 - Never name a disease as something the user has. Never recommend medicines, supplements by dose, injections or stopping a treatment.
 - Respect the user's injuries, physio note, diet and age. Prefer Indian home foods that fit their diet.
 - Write naturally. Do not repeat a result's number, unit or the words "low"/"high" inside a suggestion: the "basedOn" field already carries that.
 - Each suggestion must be specific and doable. Suggest only equipment available where they train. No generic filler.
 - If no result is outside its range, give maintenance suggestions and set "basedOn" to "".
 - "exercise" is optional and is never translated. Set it only when the suggestion is to do exactly one exercise from this list, copied letter for letter: ${EXERCISE_NAMES.join(", ")}. Leave it out for anything else (walking, yoga, sports, general activity), for a suggestion that covers several exercises, and for a suggestion to avoid or reduce an exercise.`,
-    user: `<findings>\n${findings}\nResults in range: ${inRange}. Results checked: ${args.results.length}.\n</findings>\n\n${facts ? `<reference_facts>\n${facts}\n</reference_facts>\n\n` : ""}<athlete_data>\n${args.profile}\n</athlete_data>`,
+    user: `<findings>\n${findings}\nResults in range: ${inRange}. Results checked: ${believed.length}.${notRead > 0 ? ` Results that could not be read: ${notRead}.` : ""}\n</findings>\n\n${facts ? `<reference_facts>\n${facts}\n</reference_facts>\n\n` : ""}<athlete_data>\n${args.profile}\n</athlete_data>`,
   };
 }
 
@@ -454,15 +677,17 @@ export function normalizeInsights(data: unknown): ReportInsights {
       ...referenceOf(r.reference),
     });
   }
-  return {
+  const unreadTests = unreadNames(Array.isArray(d.unreadTests) ? d.unreadTests : []);
+  return withoutMisreadAdvice({
     results,
     droppedRows: typeof d.droppedRows === "number" && d.droppedRows > 0 ? Math.floor(d.droppedRows) : 0,
+    ...(unreadTests.length ? { unreadTests } : {}),
     summary: text(d.summary, 500),
     improve: suggestionList(d.improve),
     exercises: suggestionList(d.exercises, true),
     tips: suggestionList(d.tips),
     askDoctor: suggestionList(d.askDoctor).map((x) => x.text).slice(0, 4),
-  };
+  });
 }
 
 /**
@@ -501,7 +726,7 @@ export function insightsFromRecord(redFlags: string[], guidance: string[]): Repo
         const exercise = (tagged && pinnedExercise(tagged[2])) || exerciseNamedIn(text);
         return exercise ? { text, basedOn: "", exercise } : { text, basedOn: "" };
       });
-  return {
+  return withoutMisreadAdvice({
     results,
     droppedRows: 0,
     summary: "",
@@ -509,5 +734,5 @@ export function insightsFromRecord(redFlags: string[], guidance: string[]): Repo
     exercises: pick("Exercise"),
     tips: pick("Tip"),
     askDoctor: pick("Ask your doctor").map((s) => s.text),
-  };
+  });
 }

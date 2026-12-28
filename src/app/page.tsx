@@ -14,8 +14,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCoach } from "@/hooks/useCoach";
 import { usePoseEngine } from "@/hooks/usePoseEngine";
 import { exerciseFromParam, keepScreen, screenHref, tabFromParam, type AppTab } from "@/lib/deepLink";
+import { lastExercise, rememberExercise } from "@/lib/lastExercise";
 import { DEFAULT_LANGUAGE_CODE, getLanguageByCode } from "@/lib/languages";
-import { isExerciseName, type ExerciseName } from "@/lib/pose/rules";
+import type { ExerciseName } from "@/lib/pose/rules";
 import { playRepChime, primeSound, repSoundEnabled, setRepSoundEnabled } from "@/lib/sound";
 
 const NO_FLAGS: readonly string[] = [];
@@ -71,6 +72,7 @@ function Home() {
   const exercise = lastExerciseRef.current;
   const goTo = useCallback((tab: AppTab, movement: ExerciseName = lastExerciseRef.current) => {
     const href = screenHref(tab, movement);
+    if (tab === "spotter") rememberExercise(movement);
     // pushState, which Next keeps in step with useSearchParams, changes the screen without a server request.
     if (href !== window.location.pathname + window.location.search) window.history.pushState(null, "", href);
     window.scrollTo(0, 0);
@@ -89,7 +91,7 @@ function Home() {
     updateProfile: auth.updateProfile,
     onUsageChanged: auth.refreshQuota,
   });
-  const { evaluateForm, correctForm, trackPose, stopAutoCue, clearAutoCue, prepareWarnings, finishSet } = coach;
+  const { evaluateForm, correctForm, trackPose, stopAutoCue, clearAutoCue, prepareWarnings, finishSet, sayRep } = coach;
 
   // The rep sound: on until the user turns it off, remembered on this device.
   const [repSound, setRepSound] = useState(true);
@@ -107,14 +109,18 @@ function Home() {
     // Turning it on plays the sound once, so the user hears what a counted rep will sound like.
     if (on) playRepChime();
   }, []);
-  const handleRep = useCallback(() => {
-    if (repSoundRef.current) playRepChime();
-  }, []);
+  // The number is said aloud; the chime stands in for it above 20, or while something else is being said.
+  const handleRep = useCallback(
+    (reps: number) => {
+      if (repSoundRef.current && !sayRep(reps, playRepChime)) playRepChime();
+    },
+    [sayRep]
+  );
 
   const engine = usePoseEngine({
     exercise,
     injuryFlags: user?.injuryFlags ?? NO_FLAGS,
-    // Spoken at once, in the words Groq wrote when the camera started.
+    // Spoken at once, from a recording when there is one.
     onSustainedDrift: correctForm,
     onRep: handleRep,
     // Form is good again: the correction leaves the screen. Its sentence is heard to the end.
@@ -191,11 +197,30 @@ function Home() {
     }
   }, [signedIn, nextPath, authParam, searchParams, router]);
 
+  // A new visit opens on the movement chosen last, unless the address names one. Once per page load.
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (!signedIn || nextPath || authParam !== null || restoredRef.current) return;
+    restoredRef.current = true;
+    const saved = lastExercise();
+    if (!saved || searchParams.get("exercise")) return;
+    if (activeTab !== "spotter") lastExerciseRef.current = saved;
+    else if (saved !== lastExerciseRef.current) window.history.replaceState(null, "", screenHref("spotter", saved));
+  }, [signedIn, nextPath, authParam, searchParams, activeTab]);
+
   // Opening Profile, by tap, link or back button, re-reads the account.
   const { refresh } = auth;
   useEffect(() => {
     if (activeTab === "profile" && currentUserId) void refresh();
   }, [activeTab, currentUserId, refresh]);
+
+  // Set-up is a long page. When it finishes, the app opens at its top, not where set-up was scrolled to.
+  const settingUp = user !== null && !user.onboardingComplete;
+  const wasSettingUpRef = useRef(false);
+  useEffect(() => {
+    if (wasSettingUpRef.current && !settingUp) window.scrollTo(0, 0);
+    wasSettingUpRef.current = settingUp;
+  }, [settingUp]);
 
   const { clearError } = auth;
   const showSignedOutView = useCallback(
@@ -308,9 +333,6 @@ function Home() {
           activePhysioNote={user.activePhysioNote}
           noteUnreadable={user.physioNoteUnreadable === true}
           onSyncNoteToProfile={auth.updateProfile}
-          onPractice={(movement) => {
-            if (isExerciseName(movement)) goTo("spotter", movement);
-          }}
         />
       )}
 

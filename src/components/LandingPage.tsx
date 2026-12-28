@@ -7,6 +7,7 @@ import { Wordmark } from "@/components/Mark";
 import type { AuthActionResult } from "@/hooks/useAuth";
 import { langTag } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
+import { cueTextFor } from "@/lib/pose/cueText";
 
 interface LandingPageProps {
   /** The form the hero card shows. Sign up is the default for a first-time visitor. */
@@ -42,9 +43,9 @@ function seg(a: readonly [number, number], b: readonly [number, number]) {
 }
 
 const POINTS = [
-  "Camera tracking runs on your device. Video never leaves it",
-  "Spoken cues in ten Indian languages",
-  "A private training log for every account",
+  "Counts your reps, and checks squat depth and body line from your joint angles",
+  "Speaks corrections in 10 Indian languages",
+  "Video never leaves your phone",
 ] as const;
 
 const STEPS = [
@@ -54,7 +55,7 @@ const STEPS = [
   },
   {
     title: "Hear cues mid-set",
-    body: "When a knee drifts forward or your back rounds, MudraCoach says a short correction in your language.",
+    body: "If you squat too deep, lean too far forward or let your hips sag in a pushup, MudraCoach says a short correction in your language.",
   },
   {
     title: "Keep a record",
@@ -63,9 +64,9 @@ const STEPS = [
 ] as const;
 
 const MOVEMENTS = [
-  { name: "Squat", detail: "Knee depth and torso angle" },
-  { name: "Pushup", detail: "Elbow depth and hip alignment" },
-  { name: "Surya Namaskar", detail: "Spine posture and pace" },
+  { name: "Squat", detail: "Squat depth and how far you lean" },
+  { name: "Pushup", detail: "Straight body line, hips not sagging" },
+  { name: "Surya Namaskar", detail: "Body line, knee bend and straight arms" },
   { name: "Desk posture", detail: "Neck and upper-back tilt" },
 ] as const;
 
@@ -133,7 +134,7 @@ function StagePreview() {
             </span>
           </div>
           <p lang={langTag(hindi.code)} className="native mt-1 text-sm text-stage-ink">
-            {hindi.sampleSquatCue}
+            {cueTextFor("squat_back_rounding", hindi.code)}
           </p>
         </div>
       </div>
@@ -148,7 +149,7 @@ function StagePreview() {
           <span className="figure text-ink-2">Knee 75° · Back 55°</span>
         </div>
         <p lang={langTag(hindi.code)} className="native text-sm text-ink">
-          {hindi.sampleSquatCue}
+          {cueTextFor("squat_back_rounding", hindi.code)}
         </p>
       </div>
     </div>
@@ -213,8 +214,7 @@ export default function LandingPage({
               Sign in
             </button>
             <button type="button" onClick={() => openForm("signup")} className="btn btn-primary btn-sm whitespace-nowrap">
-              <span className="max-[399px]:hidden">Create account</span>
-              <span className="min-[400px]:hidden">Sign up</span>
+              Sign up
             </button>
           </div>
         </div>
@@ -222,7 +222,7 @@ export default function LandingPage({
 
       <main>
         {/* Hero: what Mudra is on one side, the way in on the other */}
-        <section className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-10 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-12 lg:gap-16 lg:py-20">
+        <section className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-10 px-5 py-8 sm:px-8 sm:py-16 lg:grid-cols-12 lg:gap-16 lg:py-20">
           <div className="enter lg:col-span-7">
             <h1 className="text-[36px] font-medium leading-[1.08] tracking-[-0.02em] text-ink sm:text-[52px]">
               A spotter for your next set
@@ -231,7 +231,11 @@ export default function LandingPage({
               Prop up your phone and train. MudraCoach watches your joints, counts your reps and speaks a correction
               the moment your form drifts.
             </p>
-            <ul className="mt-8 space-y-3 text-sm text-ink-2">
+            {/* On phones and tablets the product is shown here, before the form. On laptops it sits further down. */}
+            <div className="mt-6 lg:hidden">
+              <StagePreview />
+            </div>
+            <ul className="mt-6 space-y-3 text-sm text-ink-2 lg:mt-8">
               {POINTS.map((point) => (
                 <li key={point} className="flex items-start gap-3">
                   <Check className="mt-0.5 shrink-0 text-accent-ink" />
@@ -272,7 +276,7 @@ export default function LandingPage({
                 ))}
               </ol>
             </div>
-            <div className="lg:col-span-7">
+            <div className="hidden lg:col-span-7 lg:block">
               <StagePreview />
             </div>
           </div>
@@ -283,7 +287,7 @@ export default function LandingPage({
           <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-12 px-5 py-16 sm:px-8 lg:grid-cols-2 lg:gap-16">
             <div id="movements" className="scroll-mt-24">
               <h2 className="page-title">Four everyday movements</h2>
-              <p className="page-sub">Limits tighten for any joint you flag in your profile.</p>
+              <p className="page-sub">Limits get stricter when you mark a sore knee or lower back.</p>
               <dl className="mt-6 divide-y divide-line border-y border-line">
                 {MOVEMENTS.map((m) => (
                   <div key={m.name} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 py-3.5">
@@ -310,24 +314,6 @@ export default function LandingPage({
                   </li>
                 ))}
               </ul>
-            </div>
-          </div>
-        </section>
-
-        {/* Closing call to action: back to the one form */}
-        <section className="border-t border-line">
-          <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-6 px-5 py-14 sm:flex-row sm:items-center sm:px-8">
-            <div>
-              <h2 className="page-title">Ready for your next set?</h2>
-              <p className="page-sub">An account is free and takes under a minute.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" onClick={() => openForm("signup")} className="btn btn-primary btn-lg">
-                Create account
-              </button>
-              <button type="button" onClick={() => openForm("signin")} className="btn btn-secondary btn-lg">
-                Sign in
-              </button>
             </div>
           </div>
         </section>

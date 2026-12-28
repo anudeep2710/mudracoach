@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Mic, PersonStanding, Play, RefreshCw, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { Check, EyeOff, Info, Mic, PersonStanding, Play, RefreshCw, RotateCcw, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
 import { langTag } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
+import type { CueKey } from "@/lib/pose/rules";
 
-// The parts laid over and around the camera when a set is done on a phone. The phone stands two to three
+// The parts laid around the camera during a set, on every screen size. The phone or laptop stands two to three
 // metres away, so the count and the correction are large, and everything to tap is at the bottom edge.
 // Nothing is laid over the picture: the user has to see their whole body in it.
 
@@ -68,14 +69,60 @@ export function LiveTopBar({
   );
 }
 
+/** Each cue in at most three words, for the colour band. The full sentence stays below it in the user's language. */
+const BAND_WORDS: Record<CueKey, string> = {
+  good_form: "Good form",
+  body_not_visible: "Cannot see you",
+  get_in_position: "Get in position",
+  turn_side_on: "Turn side-on",
+  squat_too_deep: "Not so deep",
+  squat_knee_protect: "Shallower squat",
+  squat_back_rounding: "Chest up",
+  pushup_hips_sagging: "Lift your hips",
+  pushup_hips_piking: "Lower your hips",
+  pushup_hands_position: "Hands under shoulders",
+  pushup_shoulder_depth: "Not so low",
+  surya_plank_sagging: "Hold your core",
+  surya_fold_bend_knees: "Bend knees slightly",
+  surya_knee_too_deep: "Bend knee less",
+  surya_arms_bent: "Arms straight up",
+  head_out_of_line: "Head in line",
+  desk_neck_forward: "Head back",
+  desk_slouching: "Sit tall",
+  desk_shoulders_uneven: "Level your shoulders",
+  desk_hand_raised: "Lower your hand",
+  desk_looking_up: "Lower your chin",
+  desk_looking_down: "Lift your head",
+  desk_head_turned: "Face forward",
+  desk_head_tilted: "Head straight",
+  desk_leaning_side: "Sit straight",
+};
+
+/** The form in one colour, sign and phrase, readable from across the room. */
+export function FormBand({ cueKey, paused }: { cueKey: CueKey; /** Words shown when the form is not being judged. */ paused: string | null }) {
+  const unseen = cueKey === "body_not_visible";
+  const tone = paused || unseen || cueKey === "get_in_position" || cueKey === "turn_side_on" ? "idle" : cueKey === "good_form" ? "ok" : "warn";
+  const Icon = tone === "ok" ? Check : tone === "warn" ? TriangleAlert : unseen && !paused ? EyeOff : Info;
+  return (
+    <div className="live-band" data-tone={tone}>
+      <Icon aria-hidden="true" />
+      <span>{paused ?? BAND_WORDS[cueKey]}</span>
+    </div>
+  );
+}
+
 /** The one number that matters from across the room: reps or seconds held, or the rest that is left. */
 export function LiveFigure({ label, value, goal }: { label: string; value: React.ReactNode; goal?: string }) {
+  // Three characters ("120", "45s") need a smaller size to leave room for the words beside them.
+  const long = typeof value !== "number" || value > 99;
   return (
     <div className="shrink-0 text-stage-ink">
-      <div className="text-[13px] leading-4 text-stage-ink-2">{label}</div>
-      <div className="figure flex items-baseline gap-1.5 leading-none">
-        <span className="min-w-[1ch] text-[72px] leading-[0.85]">{value}</span>
-        {goal && <span className="text-xl text-stage-ink-2">/ {goal}</span>}
+      <div className="text-sm leading-4 text-stage-ink-2">
+        {label}
+        {goal && ` of ${goal}`}
+      </div>
+      <div className="live-count figure" data-long={long || undefined}>
+        {value}
       </div>
     </div>
   );
@@ -124,12 +171,14 @@ export interface LivePanelProps {
   onSaveAndLeave: () => void;
   onLeave: () => void;
   onStay: () => void;
+  /** Same as the X, spelled out where there is room for it. */
+  onStop: () => void;
 }
 
 export function LivePanel(p: LivePanelProps) {
   if (p.leaving) {
     return (
-      <div role="alertdialog" aria-label="Save this set?" className="space-y-3 px-4 pb-4 pt-3">
+      <div role="alertdialog" aria-label="Save this set?" onKeyDown={(e) => e.key === "Escape" && p.onStay()} className="space-y-3 px-4 pb-4 pt-3">
         <p className="text-xl leading-7 text-stage-ink">Save {p.leaving} before you stop?</p>
         <button type="button" autoFocus onClick={p.onSaveAndLeave} disabled={p.saving} className="btn btn-live h-14 w-full text-base">
           {p.saving ? "Saving set" : "Save and stop"}
@@ -158,11 +207,11 @@ export function LivePanel(p: LivePanelProps) {
   return (
     <div className="flex flex-col gap-2 px-4 pb-3 pt-2">
       {/* The height is held, so the picture and the buttons do not move when the wording changes. */}
-      <div className="flex h-[84px] items-center gap-4">
+      <div className="live-read flex items-center gap-4">
         {p.figure}
         {showCue ? (
           <>
-            <p lang={p.cueLang} className="native line-clamp-3 min-w-0 flex-1 text-base text-stage-ink">
+            <p lang={p.cueLang} className="live-words native min-w-0 flex-1 text-base text-stage-ink">
               {p.cue}
             </p>
             <button type="button" onClick={p.onReplay} className="btn btn-stage btn-square shrink-0" aria-label="Replay">
@@ -172,7 +221,7 @@ export function LivePanel(p: LivePanelProps) {
         ) : (
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <span className="dot mt-1.5 size-3 shrink-0" data-tone={p.recording ? "stage-bad" : p.notice ? "stage-ok" : p.starting || p.resting ? "stage-idle" : p.tone} />
-            <p lang={text === p.status ? p.statusLang : undefined} className="native line-clamp-3 text-lg leading-6 text-stage-ink">{text}</p>
+            <p lang={text === p.status ? p.statusLang : undefined} className="live-words native text-lg leading-6 text-stage-ink">{text}</p>
           </div>
         )}
       </div>
@@ -210,6 +259,9 @@ export function LivePanel(p: LivePanelProps) {
           disabled={p.transcribing}
         />
       </div>
+      <button type="button" onClick={p.onStop} className="btn btn-stage btn-lg hidden w-full lg:inline-flex">
+        Stop camera
+      </button>
       {p.callsLeft !== null && p.callsLeft <= 3 && (
         <p className="text-[13px] text-stage-ink-2">
           {p.callsLeft === 0 ? "No AI calls left right now. Rep counting still works." : `Check form uses up to 3 AI calls. ${p.callsLeft} left right now.`}

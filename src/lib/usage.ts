@@ -14,6 +14,10 @@ export const QUOTA_CONFIG = {
   globalNonAdminDailyLimit: 150,
 } as const;
 
+const LIFETIME_USED = "You have used all coach questions on this account. Rep counting and spoken corrections still work.";
+const DAY_USED = "You have used today's coach questions. More coach questions tomorrow. Rep counting and spoken corrections still work.";
+const SHARED_DAY_USED = "Everyone's shared coach questions for today are used up. More coach questions tomorrow. Rep counting and spoken corrections still work.";
+
 export type QuotaDecision =
   | { allowed: true; usedToday: number; limitToday: number }
   | { allowed: false; reason: string };
@@ -119,22 +123,23 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
     const usedLifetime = store.lifetime.get(user.id) ?? 0;
     const globalToday = store.globalNonAdminDaily.get(date) ?? 0;
 
-    if (usedToday >= dailyLimit) {
-      return {
-        allowed: false,
-        reason: `You have used today's ${dailyLimit} AI calls. They come back at midnight IST. Rep counting and on-device cues still work.`,
-      };
-    }
+    // The lifetime limit comes first: someone at both limits must not be told to come back tomorrow.
     if (!isAdmin && usedLifetime >= QUOTA_CONFIG.userLifetimeLimit) {
       return {
         allowed: false,
-        reason: `You have used all ${QUOTA_CONFIG.userLifetimeLimit} AI calls on this account. Rep counting, on-device cues and your saved scans still work.`,
+        reason: LIFETIME_USED,
+      };
+    }
+    if (usedToday >= dailyLimit) {
+      return {
+        allowed: false,
+        reason: DAY_USED,
       };
     }
     if (!isAdmin && globalToday >= QUOTA_CONFIG.globalNonAdminDailyLimit) {
       return {
         allowed: false,
-        reason: "Shared AI calls for today are used up. They come back at midnight IST. Rep counting and on-device cues still work.",
+        reason: SHARED_DAY_USED,
       };
     }
 
@@ -171,8 +176,8 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
            SELECT
              u_today,
              CASE
-               WHEN u_today >= $4 THEN 'daily'
                WHEN NOT $5::boolean AND u_life >= $6 THEN 'lifetime'
+               WHEN u_today >= $4 THEN 'daily'
                WHEN NOT $5::boolean AND g_today >= $7 THEN 'global'
                ELSE 'ok'
              END AS code
@@ -208,18 +213,18 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
       if (code === "lifetime") {
         return {
           allowed: false,
-          reason: `You have used all ${QUOTA_CONFIG.userLifetimeLimit} AI calls on this account. Rep counting, on-device cues and your saved scans still work.`,
+          reason: LIFETIME_USED,
         };
       }
       if (code === "global") {
         return {
           allowed: false,
-          reason: "Shared AI calls for today are used up. They come back at midnight IST. Rep counting and on-device cues still work.",
+          reason: SHARED_DAY_USED,
         };
       }
       return {
         allowed: false,
-        reason: `You have used today's ${dailyLimit} AI calls. They come back at midnight IST. Rep counting and on-device cues still work.`,
+        reason: DAY_USED,
       };
     }
 

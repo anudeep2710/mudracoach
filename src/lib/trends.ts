@@ -7,7 +7,7 @@
 // - Readings are joined only when the unit is the same. Units are never converted.
 // - A file scanned more than once (same title) counts once, as its newest scan.
 
-import { insightsFromRecord, type LabResult, type LabStatus } from "./labInsights";
+import { insightsFromRecord, isMisread, type LabResult, type LabStatus } from "./labInsights";
 import { loincFor } from "./medlinePlus";
 import type { DocumentScan } from "./types";
 
@@ -54,6 +54,7 @@ export function buildTrends(scans: DocumentScan[]): Map<string, Reading[]> {
     if (!insights) continue;
     const seen = new Set<string>();
     for (const result of insights.results) {
+      if (isMisread(result)) continue; // a value read wrongly must not bend the line
       const key = trendKey(result);
       const value = numericValue(result.value);
       if (!key || value === null || seen.has(key)) continue; // a test printed twice in one report counts once

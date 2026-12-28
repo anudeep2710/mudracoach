@@ -200,14 +200,17 @@ function jointPosition(landmarks: readonly PoseLandmark[], side: BodySide, joint
 
 function callout(ctx: CanvasRenderingContext2D, at: Px, text: string, color: string, o: DrawOptions, lift: number): void {
   const unit = o.height / 360;
-  const fontSize = Math.max(11, Math.round(13 * unit));
+  // The canvas is scaled to fit the page, so the size is worked out for the size it is seen at.
+  const { clientWidth, clientHeight } = ctx.canvas;
+  const scale = Math.min(clientWidth / o.width, clientHeight / o.height) || 1;
+  const fontSize = Math.max(Math.ceil(12 / scale), Math.round(13 * unit));
   ctx.font = `500 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   const textWidth = ctx.measureText(text).width;
   const padX = 6 * unit;
   const boxW = textWidth + padX * 2;
   const boxH = fontSize + 8 * unit;
   const x = Math.min(o.width - boxW - 4, Math.max(4, at.x + 14 * unit));
-  const y = Math.min(o.height - boxH - 4, Math.max(4, at.y - boxH / 2 + lift));
+  const y = Math.min(o.height - boxH - 4, Math.max(4, at.y - boxH / 2 + (lift ? Math.max(lift, boxH + 2) : 0)));
 
   ctx.strokeStyle = color;
   ctx.lineWidth = 2 * unit;

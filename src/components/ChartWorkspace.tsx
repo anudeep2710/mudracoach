@@ -20,8 +20,6 @@ interface ChartWorkspaceProps {
   /** A note is saved but cannot be read just now, so replacing it needs a clear warning. */
   noteUnreadable: boolean;
   onSyncNoteToProfile: (patch: ProfilePatch) => Promise<{ ok: true; user: UserProfile } | { ok: false; error: string }>;
-  /** Opens the Spotter tab on a movement a report's exercise suggestion names. */
-  onPractice: (movement: string) => void;
 }
 
 const DOC_TYPES = [
@@ -51,7 +49,6 @@ export default function ChartWorkspace({
   activePhysioNote,
   noteUnreadable,
   onSyncNoteToProfile,
-  onPractice,
 }: ChartWorkspaceProps) {
   const aiCallsLeft = quota
     ? Math.max(
@@ -89,10 +86,21 @@ export default function ChartWorkspace({
     setPicked({ file, url: URL.createObjectURL(file) });
   };
 
+  // The file's card stays while it is being read. It goes once the document opens, and stays if the read
+  // failed, so the same file can be tried again.
+  const reading = coach.busy.scanning;
+  const sentFrom = useRef<{ doc: UseCoachResult["document"] } | null>(null);
+  useEffect(() => {
+    if (reading || !sentFrom.current) return;
+    if (coach.document && coach.document !== sentFrom.current.doc) setPicked(null);
+    sentFrom.current = null;
+  }, [reading, coach.document]);
+  const readingLine = `Reading your ${docType === "physio_note" ? "note" : docType === "food_label" ? "label" : "report"}. About 20 seconds.`;
+
   const submitPicked = () => {
     if (!picked || pickedProblem || coach.busy.scanning || saving) return;
     const { file } = picked;
-    setPicked(null);
+    sentFrom.current = { doc: coach.document };
     setConfirmation(null);
     setSaveError(null);
     void coach.scanDocument({ file, docType, syncToProfile: false });
@@ -224,7 +232,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   {picked ? "Choose a different file" : "Upload a PDF or image"}
                 </button>
                 <p className="text-[13px] text-ink-3 sm:ml-auto">
-                  Scan another document. Up to 4 MB. Nothing is read until you press Read this document.
+                  {reading ? readingLine : "Scan another document. Up to 4 MB. Nothing is read until you press Read this document."}
                 </p>
               </>
             ) : (
@@ -239,7 +247,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                   {picked ? "Choose a different file" : "Upload a PDF or image, up to 4 MB"}
                 </div>
                 <div className="mt-1 text-[13px] text-ink-3">
-                  Nothing is sent until you press Read this document. Files are sent to Sarvam AI for reading; extracted text is saved to your account.
+                  {reading ? "" : "Nothing is sent until you press Read this document. "}Files are sent to Sarvam AI for reading; extracted text is saved to your account.
                 </div>
               </button>
             )}
@@ -249,7 +257,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
             <section className={`card space-y-4 p-5 ${hasDoc ? "lg:max-w-xl" : ""}`} aria-label="File to submit">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="label">Check your file</h2>
+                  <h2 className="label">{reading ? "Your file" : "Check your file"}</h2>
                   <p className="mt-1 break-words text-sm font-medium text-ink">{picked.file.name || "Photo"}</p>
                   <p className="meta mt-0.5">
                     {picked.file.type === "application/pdf" ? "PDF" : picked.file.type.startsWith("image/") ? "Image" : "File"} · {formatSize(picked.file.size)}
@@ -307,6 +315,12 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 </div>
               )}
 
+              {reading && (
+                <p role="status" className="well px-4 py-3 text-sm font-medium text-ink">
+                  {readingLine}
+                </p>
+              )}
+
               <p className="text-xs text-ink-3">
                 Files are sent to Sarvam AI for reading; extracted text and checked results are saved to your account.{" "}
                 {docType === "blood_report" ? "Up to 3 AI calls." : "Uses 1 AI call."}
@@ -320,7 +334,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 className="btn btn-primary btn-lg w-full"
               >
                 <Check />
-                Read this document
+                {reading ? "Reading" : "Read this document"}
               </button>
             </section>
           )}
@@ -420,7 +434,6 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       languageName={getLanguageByCode(doc.languageCode || language.code).name}
                       partial={Boolean(doc.savedAt && doc.insightsNote)}
                       earlierFor={(r) => earlierReadings(trends, r, { scanId: doc.scanId, at: doc.savedAt })}
-                      onPractice={onPractice}
                     />
                   )}
 
@@ -450,13 +463,17 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                     ))}
                 </>
               )}
+
+              {doc.parsed && doc.extractedText && doc.insightsState !== "ready" && (
+                <p className="text-[13px] text-ink-3">Read by Sarvam Document AI.</p>
+              )}
             </section>
           ) : (
             <section className="card px-6 py-12 text-center">
               <FileText className="mx-auto text-ink-3" />
-              <h2 className="section-title mt-3">No document open</h2>
+              <h2 className="section-title mt-3">{reading ? readingLine : "No document open"}</h2>
               <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-2">
-                Take a photo or upload a file
+                {reading ? "Keep this page open. The result will show here." : "Take a photo or upload a file"}
               </p>
             </section>
           )}

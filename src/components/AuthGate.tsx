@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { Wordmark } from "@/components/Mark";
 import { langTag, sentenceCase } from "@/lib/format";
@@ -56,6 +56,11 @@ interface AuthGateProps {
   onClearError: () => void;
 }
 
+/** Shown beside a question that has no answer yet. */
+function NotSet() {
+  return <span className="font-normal text-ink-3"> · Not set</span>;
+}
+
 /** Two-step personalization shown once, right after an account is created. */
 export default function AuthGate({ user, busy, error, onUpdateProfile, onClearError }: AuthGateProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -63,17 +68,43 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
   // 2-step personalization onboarding state
   const [step, setStep] = useState<1 | 2>(1);
   const [preferredLanguage, setPreferredLanguage] = useState(user.preferredLanguage || "hi-IN");
-  const [workoutSetting, setWorkoutSetting] = useState(user.workoutSetting || "local_gym");
-  const [fitnessGoal, setFitnessGoal] = useState(user.fitnessGoal || "build_strength");
-  const [coachingTone, setCoachingTone] = useState(user.coachingTone || "supportive");
-  const [dietPreference, setDietPreference] = useState(user.dietPreference || "veg");
+  // A new account already holds starting values. They are not the user's answers, so none is shown as chosen,
+  // and only what is chosen here is sent.
+  const [workoutSetting, setWorkoutSetting] = useState<string | null>(null);
+  const [fitnessGoal, setFitnessGoal] = useState<string | null>(null);
+  const [coachingTone, setCoachingTone] = useState<string | null>(null);
+  const [dietPreference, setDietPreference] = useState<string | null>(null);
   const [injuryFlags, setInjuryFlags] = useState<string[]>(user.injuryFlags);
+  // "None" is an answer of its own: an empty list alone could also mean the question was missed.
+  const [noInjury, setNoInjury] = useState(false);
+  const [askInjury, setAskInjury] = useState(false);
+  const injuryRef = useRef<HTMLDivElement | null>(null);
+  const injuryAnswered = noInjury || injuryFlags.length > 0;
+
+  // Each step starts at its top.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [step]);
 
   const toggleInjury = (flag: string) => {
+    setNoInjury(false);
+    setAskInjury(false);
     setInjuryFlags((prev) => (prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]));
   };
 
+  const chooseNoInjury = () => {
+    setInjuryFlags([]);
+    setAskInjury(false);
+    setNoInjury(true);
+  };
+
   const saveOnboarding = async (patch: ProfilePatch) => {
+    if (!injuryAnswered) {
+      setAskInjury(true);
+      injuryRef.current?.scrollIntoView({ block: "center" });
+      injuryRef.current?.querySelector("button")?.focus({ preventScroll: true });
+      return;
+    }
     setSaveError(null);
     onClearError();
     const result = await onUpdateProfile({ ...patch, onboardingComplete: true });
@@ -83,16 +114,16 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
   const handleCompleteOnboarding = async () => {
     await saveOnboarding({
       preferredLanguage,
-      workoutSetting,
-      fitnessGoal,
-      coachingTone,
-      dietPreference,
       injuryFlags,
+      ...(workoutSetting !== null ? { workoutSetting } : {}),
+      ...(fitnessGoal !== null ? { fitnessGoal } : {}),
+      ...(coachingTone !== null ? { coachingTone } : {}),
+      ...(dietPreference !== null ? { dietPreference } : {}),
     });
   };
 
   const handleSkipOnboarding = async () => {
-    await saveOnboarding({ preferredLanguage });
+    await saveOnboarding({ preferredLanguage, injuryFlags });
   };
 
   return (
@@ -103,11 +134,6 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
             <Wordmark nameClass="max-sm:hidden" />
             <span className="meta whitespace-nowrap">Step {step} of 2</span>
           </div>
-          {step === 1 && (
-            <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -mr-3 whitespace-nowrap">
-              Use defaults
-            </button>
-          )}
         </div>
 
         {(saveError || error) && (
@@ -156,13 +182,17 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
             <div>
               <h1 className="page-title">Tailor your spotter</h1>
               <p className="page-sub">
-                Choose any areas you want your spotter to consider when giving cues.
+                Answer the first question. The rest can wait: you can change everything in Profile.
               </p>
             </div>
 
-            <div className="space-y-2">
-              <div className="label">Areas to keep in mind (optional)</div>
+            <div ref={injuryRef} className="space-y-2" role="group" aria-labelledby="setup-injury">
+              <div className="label" id="setup-injury">Injured or sore joints</div>
               <div className="flex flex-wrap gap-2">
+                <button type="button" aria-pressed={noInjury} onClick={chooseNoInjury} className="chip">
+                  {noInjury && <Check className="text-accent-ink" />}
+                  None
+                </button>
                 {INJURY_OPTIONS.map((flag) => {
                   const selected = injuryFlags.includes(flag);
                   return (
@@ -179,11 +209,19 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
                   );
                 })}
               </div>
+              {askInjury && (
+                <p role="alert" className="text-[13px] text-bad">
+                  Choose the joints that hurt, or None.
+                </p>
+              )}
+              <button type="button" onClick={handleSkipOnboarding} disabled={busy} className="btn btn-ghost btn-sm -ml-3">
+                Use defaults for the rest
+              </button>
             </div>
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-2">
-                <div className="label">Where you train</div>
+                <div className="label">Where you train{workoutSetting === null && <NotSet />}</div>
                 <div className="grid grid-cols-2 gap-2">
                   {SETTING_OPTIONS.map((opt) => (
                     <button
@@ -200,7 +238,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
               </div>
 
               <div className="space-y-2">
-                <div className="label">Primary goal</div>
+                <div className="label">Primary goal{fitnessGoal === null && <NotSet />}</div>
                 <div className="grid grid-cols-2 gap-2">
                   {GOAL_OPTIONS.map((opt) => (
                     <button
@@ -219,7 +257,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-2">
-                <div className="label">Coaching style</div>
+                <div className="label">Coaching style{coachingTone === null && <NotSet />}</div>
                 <div className="flex flex-col gap-2">
                   {TONE_OPTIONS.map((t) => (
                     <button
@@ -236,7 +274,7 @@ export default function AuthGate({ user, busy, error, onUpdateProfile, onClearEr
               </div>
 
               <div className="space-y-2">
-                <div className="label">Food preferences</div>
+                <div className="label">Food preferences{dietPreference === null && <NotSet />}</div>
                 <div className="flex flex-col gap-2">
                   {DIET_OPTIONS.map((d) => (
                     <button

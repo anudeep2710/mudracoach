@@ -25,7 +25,7 @@ type FieldErrors = Partial<Record<AuthField, string>>;
 const COPY = {
   signup: {
     title: "Create your account",
-    sub: "Free to start. Your language, joint limits and training log are saved to your account.",
+    sub: "Free to start. Your language, sore joints and training log are saved to your account.",
     submit: "Create account",
     pending: "Creating account…",
   },

@@ -561,3 +561,119 @@ body:has([data-live-workout]) .app-notice:not([data-kind="error"]) {
     grid-row: 1 / -1;
   }
 }
+
+/* hackathon: h3 */
+/* The set, on every screen: a colour band and a count that can be read from two to three metres away. */
+.live-stage {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.live-band {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 4px 16px;
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--color-stage);
+  background-color: var(--color-stage-ink-2);
+}
+.live-band svg {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  stroke-width: 3;
+}
+.live-band[data-tone="ok"] {
+  background-color: var(--color-stage-ok);
+}
+.live-band[data-tone="warn"] {
+  background-color: var(--color-stage-warn);
+}
+/* The digits reach outside their line, so they must not take taps meant for the buttons around them. */
+.live-count {
+  pointer-events: none;
+  font-size: 128px;
+  line-height: 0.85;
+}
+.live-count[data-long] {
+  font-size: 84px;
+}
+/* The height is held, so the picture and the buttons do not move when the wording changes. */
+.live-read {
+  height: 128px;
+}
+.live-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+@media (orientation: landscape) {
+  .live-stage {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+}
+/* A phone on its side: little height, so the count gives way to the buttons. */
+@media (orientation: landscape) and (max-height: 479px) {
+  .live-band {
+    min-height: 40px;
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .live-count,
+  .live-count[data-long] {
+    font-size: 96px;
+  }
+  .live-count[data-long] {
+    font-size: 72px;
+  }
+  .live-read {
+    height: 100px;
+  }
+  .live-words {
+    -webkit-line-clamp: 4;
+  }
+}
+/* Tablets on their side and laptops: the band runs across the top, the picture is on the left. */
+@media (orientation: landscape) and (min-height: 480px) {
+  .live-band {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    min-height: 72px;
+    font-size: 44px;
+    line-height: 52px;
+  }
+  .live-band svg {
+    width: 44px;
+    height: 44px;
+  }
+  .live-picture {
+    grid-row: 2 / -1;
+  }
+}
+@media (orientation: landscape) and (min-height: 480px) and (min-width: 1024px) {
+  .live-stage {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+  .live-read {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .live-count {
+    font-size: clamp(128px, 28vh, 220px);
+  }
+  .live-count[data-long] {
+    font-size: clamp(112px, 20vh, 170px);
+  }
+  .live-words {
+    min-height: 72px;
+    font-size: 24px;
+    line-height: 34px;
+    -webkit-line-clamp: 3;
+  }
+}

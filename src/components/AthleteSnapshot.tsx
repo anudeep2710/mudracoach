@@ -45,7 +45,7 @@ export default function AthleteSnapshot({ user, sessions, stats, scans, onOpenSc
               Latest blood report, {formatDate(report.scan.createdAt)}:{" "}
               <span className="font-medium text-ink">
                 {report.flagged.length === 0
-                  ? "every checked result in range"
+                  ? "no Low or High found, check the paper"
                   : `${report.flagged.length} outside range`}
               </span>
               {report.flagged.length > 0 &&

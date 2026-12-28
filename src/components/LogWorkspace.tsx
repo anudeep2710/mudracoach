@@ -207,15 +207,15 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
 
       <DailyTargetBar user={user} sessions={coach.sessions} />
 
-      {/* Stat cards are numbers: a label and a figure */}
-      <dl className="grid grid-cols-3 gap-3">
+      {/* Stat cards are numbers: a label and a figure. Nothing to count yet, no cards. */}
+      {totalSessions > 0 && <dl className="grid grid-cols-3 gap-3">
         {stats.map((s) => (
           <div key={s.label} className="card p-4">
             <dt className="text-[13px] text-ink-2">{s.label}</dt>
             <dd className="figure mt-2 text-[28px] leading-none text-ink sm:text-[32px]">{s.value}</dd>
           </div>
         ))}
-      </dl>
+      </dl>}
 
       <LogSetForm onLog={coach.logManualSets} />
 
@@ -287,26 +287,20 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
         </p>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <section className="card p-5 lg:col-span-7">
+      {/* A list with nothing in it yet is not shown; the one that has something takes the full width. */}
+      <div className="grid grid-cols-1 items-start gap-6 empty:hidden lg:grid-cols-12">
+        {coach.logs.length > 0 && <section className={`card p-5 ${coach.sessions.length > 0 ? "lg:col-span-7" : "lg:col-span-12"}`}>
           <div className="flex items-baseline justify-between">
             <h2 className="section-title">Notes</h2>
             <span className="meta">{countOf(shownNotes.length, coach.logs.length)}</span>
           </div>
-          {coach.logs.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Type of note">
-              {(["all", "typed", "spoken"] as const).map((kind) => (
-                <button key={kind} type="button" aria-pressed={noteFilter === kind} onClick={() => setNoteFilter(kind)} className="chip">
-                  {sentenceCase(kind)}
-                </button>
-              ))}
-            </div>
-          )}
-          {coach.logs.length === 0 ? (
-            <p className="mt-2 text-[13px] text-ink-3">
-              No notes yet. Record or type one above to log sets, soreness or recovery meals.
-            </p>
-          ) : (
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Type of note">
+            {(["all", "typed", "spoken"] as const).map((kind) => (
+              <button key={kind} type="button" aria-pressed={noteFilter === kind} onClick={() => setNoteFilter(kind)} className="chip">
+                {sentenceCase(kind)}
+              </button>
+            ))}
+          </div>
             <div className="mt-2 divide-y divide-line">
               {shownNotes.length === 0 && <p className="py-3 text-[13px] text-ink-3">No note matches.</p>}
               {shownNotes.map((entry) => (
@@ -353,10 +347,9 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
                 </div>
               ))}
             </div>
-          )}
-        </section>
+        </section>}
 
-        <section className="card p-5 lg:col-span-5">
+        {coach.sessions.length > 0 && <section className={`card p-5 ${coach.logs.length > 0 ? "lg:col-span-5" : "lg:col-span-12"}`}>
           <div className="flex items-baseline justify-between">
             <h2 className="section-title">Logged sets</h2>
             <span className="meta">{countOf(shownSets.length, coach.sessions.length)}</span>
@@ -370,11 +363,6 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
               ))}
             </div>
           )}
-          {coach.sessions.length === 0 ? (
-            <p className="mt-2 text-[13px] text-ink-3">
-              Save a set in Spotter, or use Log a set above for one done away from the camera.
-            </p>
-          ) : (
             <div className="mt-2 divide-y divide-line">
               {trends.length > 0 && (
                 <ul className="space-y-1 pb-3" aria-label="Form over your recent sets">
@@ -437,8 +425,7 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
                 </div>
               ))}
             </div>
-          )}
-        </section>
+        </section>}
       </div>
     </div>
   );

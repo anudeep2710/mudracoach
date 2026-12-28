@@ -7,6 +7,7 @@ import {
   parseJsonObject,
   parseSuggestions,
   suggestionMessages,
+  unreadSentence,
   verifyRows,
   type ReportInsights,
 } from "@/lib/labInsights";
@@ -116,9 +117,13 @@ export async function POST(req: NextRequest) {
       // 1. The model copies the rows; 2. code keeps only those that are really in the text.
       const extraction = await complete(gate.apiKey, extractionMessages(text), 6000, 35000, 0);
       if (!extraction.ok) return respond("preview", EMPTY, extraction.reason);
-      const { results, droppedRows } = verifyRows(extraction.parsed, text);
+      const { results, droppedRows, unreadTests } = verifyRows(extraction.parsed, text);
       if (results.length === 0) {
-        return respond("live", { ...EMPTY, droppedRows }, "No test results with numbers were found in this document.");
+        return respond(
+          "live",
+          { ...EMPTY, droppedRows, unreadTests },
+          unreadSentence({ droppedRows, unreadTests }) || "No test results with numbers were found in this document."
+        );
       }
 
       // 3. What each out-of-range test measures, from MedlinePlus. Only a test code leaves the server.
@@ -131,7 +136,7 @@ export async function POST(req: NextRequest) {
       });
 
       // 4. Suggestions rest only on the checked results and the saved profile, and consume their own quota call.
-      const checked: ReportInsights = { ...EMPTY, results, droppedRows };
+      const checked: ReportInsights = { ...EMPTY, results, droppedRows, unreadTests };
       const suggestionGate = await liveGate(req, user);
       if (!suggestionGate.live) {
         return respond(
@@ -143,7 +148,7 @@ export async function POST(req: NextRequest) {
       try {
         const written = await complete(
           suggestionGate.apiKey,
-          suggestionMessages({ results, profile: profileFacts(user), languageName: `${lang.name} (${lang.code})` }),
+          suggestionMessages({ results, profile: profileFacts(user), languageName: `${lang.name} (${lang.code})`, unread: droppedRows }),
           2048,
           18000,
           0.3

@@ -103,8 +103,33 @@ export default function ProfileWorkspace({
     ]);
   }, [user.injuryFlags]);
 
+  // Each sore joint is saved the moment it is tapped, so leaving the screen can never lose it.
+  // Saves go out one after the other, each with the latest choice, so quick taps cannot overwrite each other.
+  const flagsRef = useRef(injuryFlags);
+  flagsRef.current = injuryFlags;
+  const flagSaveRef = useRef<Promise<void>>(Promise.resolve());
+  const flagTapRef = useRef(0);
+  const [flagState, setFlagState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const applyFlag = (flag: string, on: boolean) => {
+    const others = flagsRef.current.filter((f) => f !== flag);
+    flagsRef.current = on ? [...others, flag] : others;
+    setInjuryFlags(flagsRef.current);
+  };
   const toggleInjury = (flag: string) => {
-    setInjuryFlags((prev) => (prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]));
+    const on = !flagsRef.current.includes(flag);
+    const tap = ++flagTapRef.current;
+    applyFlag(flag, on);
+    setFlagState("saving");
+    flagSaveRef.current = flagSaveRef.current.then(async () => {
+      const res = await onUpdateProfile({ injuryFlags: flagsRef.current });
+      if (!res.ok) {
+        applyFlag(flag, !on);
+        flagTapRef.current += 1; // a later save must not hide this message
+        setFlagState("failed");
+      } else if (flagTapRef.current === tap) {
+        setFlagState("saved");
+      }
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -127,7 +152,6 @@ export default function ProfileWorkspace({
       age: toInt(age),
       heightCm: toInt(heightCm),
       weightKg: toInt(weightKg),
-      injuryFlags,
       dailyTargetSets: toInt(targetSets),
       dailyTargetReps: toInt(targetReps),
       // Sent only when it was changed here, so saving the rest of the form can never overwrite the note.
@@ -193,7 +217,7 @@ export default function ProfileWorkspace({
             <span className="meta">{aiCallsLeft} left</span>
           </div>
           <p className="mt-1 text-[13px] text-ink-2">
-            Rep counting and on-device cues are always free. Daily AI calls reset at {quota.resetsAt}.
+            Rep counting and spoken corrections are always free. Coach questions are limited each day and per account.
           </p>
           <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3 text-[13px] sm:grid-cols-3">
             <div>
@@ -246,7 +270,7 @@ export default function ProfileWorkspace({
               />
             </div>
             <details open={bodyOpen} onToggle={(e) => setBodyOpen(e.currentTarget.open)}>
-              <summary className="cursor-pointer py-2 text-sm font-medium text-ink">Age, height and weight (optional)</summary>
+              <summary className="cursor-pointer py-3 text-sm font-medium text-ink">Age, height and weight (optional)</summary>
               <div className="mt-3 grid grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="label" htmlFor="prof-age">
@@ -360,7 +384,7 @@ export default function ProfileWorkspace({
               </div>
             </div>
             <details open={targetOpen} onToggle={(e) => setTargetOpen(e.currentTarget.open)}>
-              <summary className="cursor-pointer py-2 text-sm font-medium text-ink">Set your own daily target (optional)</summary>
+              <summary className="cursor-pointer py-3 text-sm font-medium text-ink">Set your own daily target (optional)</summary>
               <p className="mt-1 text-[13px] text-ink-2">
                 Leave these empty to follow your level and goal: {suggested.sets} sets and {suggested.reps} reps a day.
               </p>
@@ -439,8 +463,8 @@ export default function ProfileWorkspace({
 
           <section className="card space-y-4 p-5">
             <div>
-              <h2 className="section-title">Areas to keep in mind</h2>
-              <p className="text-[13px] text-ink-2">Select any areas you want Spotter to consider when giving cues.</p>
+              <h2 className="section-title">Injured or sore joints</h2>
+              <p className="text-[13px] text-ink-2">Tap any that hurt. Each tap is saved at once.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {INJURY_OPTIONS.map((flag) => {
@@ -459,6 +483,16 @@ export default function ProfileWorkspace({
                 );
               })}
             </div>
+            {flagState === "failed" ? (
+              <p role="alert" className="text-[13px] text-bad">
+                Could not save that change, so it was undone. Try again.
+              </p>
+            ) : (
+              <p role="status" className="flex min-h-5 items-center gap-2 text-[13px] text-ink-2">
+                {flagState === "saved" && <Check className="text-ok" />}
+                {flagState === "saving" ? "Saving…" : flagState === "saved" ? "Saved" : ""}
+              </p>
+            )}
             <div className="space-y-1">
               <label className="label" htmlFor="prof-physio">
                 Notes from your physio or doctor (optional)

@@ -156,7 +156,7 @@ test("every cue has a speakable sentence of its own in all ten languages", () =>
 
 test("a clip is used only while it says what the table says", () => {
   const text = cueTextFor("desk_slouching", "te-IN");
-  assert.equal(clipUrlFor("desk_slouching", "te-IN", { "te-IN/desk_slouching": text }), "/voice/te-IN/desk_slouching.wav");
+  assert.equal(clipUrlFor("desk_slouching", "te-IN", { "te-IN/desk_slouching": text }), "/voice/te-IN/desk_slouching.mp3");
   assert.equal(clipUrlFor("desk_slouching", "te-IN", { "te-IN/desk_slouching": "old words" }), null);
   assert.equal(clipUrlFor("desk_slouching", "hi-IN", { "te-IN/desk_slouching": text }), null);
 });

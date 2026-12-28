@@ -4,6 +4,7 @@ import React, { useMemo } from "react";
 import { FileText } from "lucide-react";
 import { formatDate } from "@/lib/format";
 import { latestReport } from "@/lib/latestReport";
+import { isMisread, MISREAD_SENTENCE, unreadSentence } from "@/lib/labInsights";
 import type { DocumentScan, WorkoutSession } from "@/lib/types";
 import WeekCard from "@/components/WeekCard";
 
@@ -21,6 +22,14 @@ interface TodayPanelProps {
 export default function TodayPanel({ sessions, scans, onOpenScan }: TodayPanelProps) {
   // The newest saved lab report and its out-of-range results.
   const report = useMemo(() => latestReport(scans), [scans]);
+  const insights = report?.scan.insights;
+  // Anything not read or not checked is said here, so an empty list never passes for a clean report.
+  const noRange = insights?.results.filter((r) => r.status === "unknown" && !isMisread(r)).length ?? 0;
+  const warnings = [
+    insights ? unreadSentence(insights) : "",
+    insights?.results.some(isMisread) ? MISREAD_SENTENCE : "",
+    noRange > 0 ? `${noRange} ${noRange === 1 ? "result has" : "results have"} no range we could check. Check the paper.` : "",
+  ].filter(Boolean);
 
   return (
     <section aria-label="Today" className="grid gap-4 md:grid-cols-2">
@@ -34,7 +43,9 @@ export default function TodayPanel({ sessions, scans, onOpenScan }: TodayPanelPr
         {report ? (
           <>
             {report.flagged.length === 0 ? (
-              <p className="text-sm text-ink">Every checked result was inside its printed range.</p>
+              warnings.length === 0 && (
+                <p className="text-sm text-ink">No Low or High was found in this report. Check the paper and ask your doctor.</p>
+              )
             ) : (
               <ul className="space-y-1.5">
                 {report.flagged.slice(0, 3).map((r, i) => (
@@ -52,6 +63,11 @@ export default function TodayPanel({ sessions, scans, onOpenScan }: TodayPanelPr
                 ))}
               </ul>
             )}
+            {warnings.map((line) => (
+              <p key={line} className="break-words text-[13px] font-medium text-ink">
+                {line}
+              </p>
+            ))}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-2">
               <span className="min-w-0 truncate">
                 {report.flagged.length > 3 && `+${report.flagged.length - 3} more · `}

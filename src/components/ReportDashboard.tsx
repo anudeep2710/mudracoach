@@ -1,13 +1,21 @@
 "use client";
 
 import React, { useState } from "react";
-import { Activity, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-react";
+import { Activity, AlertCircle, HeartPulse, Lightbulb, Salad, Stethoscope } from "lucide-react";
 import { formatDay } from "@/lib/format";
 import Sparkline from "@/components/Sparkline";
 import { direction, numericValue, type Reading } from "@/lib/trends";
-import ExerciseHowTo from "@/components/ExerciseHowTo";
-import { spotterMovementFor } from "@/lib/wger";
-import { outOfRange, rangeBounds, type LabResult, type ReportInsights, type Suggestion } from "@/lib/labInsights";
+import {
+  isMisread,
+  MISREAD_LABEL,
+  MISREAD_SENTENCE,
+  outOfRange,
+  rangeBounds,
+  unreadSentence,
+  type LabResult,
+  type ReportInsights,
+  type Suggestion,
+} from "@/lib/labInsights";
 
 interface ReportDashboardProps {
   state: "loading" | "ready" | "unavailable";
@@ -18,8 +26,6 @@ interface ReportDashboardProps {
   partial?: boolean;
   /** Readings of the same test from reports scanned earlier, oldest first. Empty when there are none. */
   earlierFor?: (result: LabResult) => Reading[];
-  /** Opens Spotter on a movement ("Squat", "Pushup"). The button is shown only where Spotter can watch the exercise. */
-  onPractice?: (movement: string) => void;
 }
 
 // Status is carried by a dot plus a word, never by colour alone. Text stays in the text inks.
@@ -108,18 +114,43 @@ function RangeBar({ result, labels = true }: { result: LabResult; labels?: boole
 }
 
 /** One strip showing how the checked results split. Segments are separated by a gap, with a labelled legend. */
-function Overview({ inRange, outside, unread }: { inRange: number; outside: number; unread: number }) {
-  const total = inRange + outside + unread;
+function Overview({
+  inRange,
+  outside,
+  noRange,
+  misread,
+  unread,
+}: {
+  inRange: number;
+  outside: number;
+  noRange: number;
+  misread: number;
+  unread: number;
+}) {
+  const total = inRange + outside + noRange + misread + unread;
+  // Anything that could not be read or checked needs a look too: it must never pass for "in range".
+  const look = total - inRange;
   const parts = [
     { key: "outside", count: outside, label: "Outside range", className: "bg-warn-fill" },
     { key: "in", count: inRange, label: "In range", className: "bg-ok" },
-    { key: "unread", count: unread, label: "Range not read", className: "bg-line-strong" },
-  ];
+    { key: "misread", count: misread, label: "Looks misread", className: "bg-bad" },
+    { key: "unread", count: unread, label: "Could not be read", className: "bg-ink-3" },
+    { key: "norange", count: noRange, label: "Range not read", className: "bg-line-strong" },
+  ].filter((p) => p.count > 0 || p.key === "outside" || p.key === "in");
   return (
     <div className="space-y-3">
       <p className="text-[15px] text-ink">
-        <span className="text-3xl font-medium tabular-nums">{outside}</span>
-        <span className="text-ink-2"> of {total} results {outside === 1 ? "needs" : "need"} a look</span>
+        {look > 0 ? (
+          <>
+            <span className="text-3xl font-medium tabular-nums">{look}</span>
+            <span className="text-ink-2"> of {total} results {look === 1 ? "needs" : "need"} a look</span>
+          </>
+        ) : (
+          <>
+            <span className="text-3xl font-medium tabular-nums">{total}</span>
+            <span className="text-ink-2"> {total === 1 ? "result" : "results"} read. Check them against the paper and ask your doctor.</span>
+          </>
+        )}
       </p>
       <div className="flex h-2.5 gap-0.5" aria-hidden="true">
         {parts
@@ -169,25 +200,32 @@ function Trend({ result, earlier }: { result: LabResult; earlier: Reading[] }) {
 }
 
 function ResultCard({ result, earlier = [] }: { result: LabResult; earlier?: Reading[] }) {
-  const isLabOnly = result.statusSource === "lab" && !rangeBounds(result.range);
+  const misread = isMisread(result);
+  const isLabOnly = !misread && result.statusSource === "lab" && !rangeBounds(result.range);
   return (
     <li className="flex flex-col gap-2.5 rounded-lg border border-line p-3.5 sm:gap-3 sm:p-4">
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0 break-words text-sm font-medium text-ink">{result.test}</span>
-        <StatusPill status={result.status} source={result.statusSource} />
+        {!misread && <StatusPill status={result.status} source={result.statusSource} />}
       </div>
+      {misread && (
+        <p className="flex items-start gap-1.5 text-[13px] font-medium text-bad">
+          <AlertCircle className="mt-0.5 shrink-0" />
+          {MISREAD_LABEL}
+        </p>
+      )}
       <div className="text-2xl font-medium tabular-nums text-ink">
         {result.value}
         {result.unit && <span className="ml-1 text-sm font-normal text-ink-3">{result.unit}</span>}
       </div>
-      <RangeBar result={result} />
-      {!rangeBounds(result.range) && result.range && <p className="text-[13px] text-ink-3">Printed range {result.range}</p>}
+      {!misread && <RangeBar result={result} />}
+      {(misread || !rangeBounds(result.range)) && result.range && <p className="text-[13px] text-ink-3">Printed range {result.range}</p>}
       {isLabOnly && !result.range && (
         <p className="text-[13px] text-ink-3">
           Marked {result.status} on your report. No numeric range could be read to check it against.
         </p>
       )}
-      <Trend result={result} earlier={earlier} />
+      {!misread && <Trend result={result} earlier={earlier} />}
       {result.reference && (
         <details className="mt-auto border-t border-line pt-2.5 text-[13px]">
           <summary className="cursor-pointer text-ink-2 hover:text-ink">What this test measures</summary>
@@ -238,17 +276,14 @@ type SuggestionTab = { key: string; label: string; icon: React.ReactNode; items:
 function Suggestions({
   insights,
   languageName,
-  onPractice,
 }: {
   insights: ReportInsights;
   languageName: string;
-  onPractice?: (movement: string) => void;
 }) {
   const tabs: SuggestionTab[] = [
     { key: "improve", label: "Food and habits", icon: <Salad />, items: insights.improve },
     { key: "exercises", label: "Exercise", icon: <Activity />, items: insights.exercises },
     { key: "tips", label: "Tips", icon: <Lightbulb />, items: insights.tips },
-    { key: "doctor", label: "Ask your doctor", icon: <Stethoscope />, items: insights.askDoctor.map((text) => ({ text, basedOn: "" })) },
   ].filter((t) => t.items.length > 0);
   const [active, setActive] = useState(tabs[0]?.key ?? "");
   const current = tabs.find((t) => t.key === active) ?? tabs[0];
@@ -257,7 +292,6 @@ function Suggestions({
     improve: "Food and habits",
     exercises: "Exercise topics to discuss",
     tips: "Health tips",
-    doctor: "Questions to ask your doctor",
   };
 
   return (
@@ -292,17 +326,6 @@ function Suggestions({
             <li key={idx} className="px-4 py-3">
               <p className="native max-w-[85ch] text-sm text-ink">{item.text}</p>
               {item.basedOn && <p className="mt-1 text-[13px] text-ink-3">Based on {item.basedOn}</p>}
-              {current.key === "exercises" && item.exercise && <ExerciseHowTo key={item.exercise} name={item.exercise} />}
-              {current.key === "exercises" && onPractice && spotterMovementFor(item.exercise) && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm mt-2.5"
-                  onClick={() => onPractice(spotterMovementFor(item.exercise) as string)}
-                >
-                  <Activity />
-                  Practice in Spotter
-                </button>
-              )}
             </li>
           ))}
         </ul>
@@ -319,7 +342,6 @@ export default function ReportDashboard({
   languageName,
   partial = false,
   earlierFor,
-  onPractice,
 }: ReportDashboardProps) {
   if (state === "loading") {
     return (
@@ -348,10 +370,13 @@ export default function ReportDashboard({
   }
 
   const flagged = outOfRange(insights.results);
-  const inRange = insights.results.filter((r) => r.status === "normal").length;
-  const unread = insights.results.filter((r) => r.status === "unknown").length;
-  const hasSuggestions =
-    insights.improve.length + insights.exercises.length + insights.tips.length + insights.askDoctor.length > 0;
+  const misread = insights.results.filter(isMisread);
+  const inRange = insights.results.filter((r) => r.status === "normal" && !isMisread(r));
+  const noRange = insights.results.filter((r) => r.status === "unknown" && !isMisread(r));
+  const unreadText = unreadSentence(insights);
+  // Three or more misread rows mean the photo was read badly: advice built on it is not shown at all.
+  const adviceHidden = misread.length >= 3;
+  const hasSuggestions = !adviceHidden && insights.improve.length + insights.exercises.length + insights.tips.length > 0;
   // Something to show beside the results: the suggestions, or the note that says why there are none.
   const beside = hasSuggestions || Boolean(note && !partial);
 
@@ -359,10 +384,23 @@ export default function ReportDashboard({
     <div className="space-y-7">
       <p className="well px-4 py-2.5 text-[13px] text-ink-2">
         AI read this report. Check values and units against your original report and discuss results with your doctor.
-        {insights.droppedRows > 0
-          ? ` ${insights.droppedRows} ${insights.droppedRows === 1 ? "row was" : "rows were"} omitted because no verifiable number matched the text.`
-          : ""}
       </p>
+      {(misread.length > 0 || unreadText) && (
+        <div role="alert" className="well space-y-2 px-4 py-3 text-sm font-medium text-ink">
+          {[
+            misread.length > 0 ? MISREAD_SENTENCE : "",
+            adviceHidden ? "Suggestions are hidden for this scan, because several values look misread." : "",
+            unreadText,
+          ]
+            .filter(Boolean)
+            .map((line) => (
+            <p key={line} className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 shrink-0 text-bad" />
+              <span className="min-w-0 break-words">{line}</span>
+            </p>
+          ))}
+        </div>
+      )}
       {partial ? (
         <div className="space-y-2">
           <p className="text-[15px] text-ink">
@@ -372,7 +410,29 @@ export default function ReportDashboard({
           {note && <p className="text-[13px] text-ink-2">{note}</p>}
         </div>
       ) : (
-        <Overview inRange={inRange} outside={flagged.length} unread={unread} />
+        <Overview
+          inRange={inRange.length}
+          outside={flagged.length}
+          noRange={noRange.length}
+          misread={misread.length}
+          unread={insights.droppedRows}
+        />
+      )}
+
+      {insights.askDoctor.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="label flex items-center gap-2">
+            <Stethoscope className="text-ink-3" />
+            Questions to ask your doctor
+          </h3>
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {insights.askDoctor.map((question, idx) => (
+              <li key={idx} className="native px-4 py-3 text-sm text-ink">
+                {question}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* Wide screens: the flagged results sit in a narrower column beside the suggestions, which hold the long
@@ -380,23 +440,35 @@ export default function ReportDashboard({
           scrolls and no half of the page is left empty. */}
       <div className="grid items-start gap-7 xl:grid-cols-12 xl:gap-8">
         <section className={`space-y-3 xl:sticky xl:top-8 ${beside ? "xl:col-span-5 2xl:col-span-4" : "xl:col-span-12"}`}>
-          <h3 className="label">Outside range or flagged by the lab</h3>
-          {flagged.length === 0 ? (
-            <p className="text-[13px] text-ink-2">No result that could be checked is outside its printed range.</p>
+          <h3 className="label">Results to look at first</h3>
+          {flagged.length + misread.length === 0 ? (
+            <p className="text-[13px] text-ink-2">
+              {unreadText || "No Low or High was found. Check the paper and ask your doctor."}
+            </p>
           ) : (
             // As many cards across as fit at 17rem each; one under another in the narrow column beside the suggestions.
             <ul className={`grid grid-cols-[repeat(auto-fit,minmax(min(17rem,100%),1fr))] gap-3 ${beside ? "xl:grid-cols-1" : ""}`}>
-              {flagged.map((r, idx) => (
+              {[...misread, ...flagged].map((r, idx) => (
                 <ResultCard key={idx} result={r} earlier={earlierFor?.(r)} />
               ))}
             </ul>
+          )}
+          {noRange.length > 0 && (
+            <>
+              <h3 className="label pt-2">No range to check against</h3>
+              <ul className="@container divide-y divide-line border-y border-line">
+                {noRange.map((r, idx) => (
+                  <ResultRow key={idx} result={r} />
+                ))}
+              </ul>
+            </>
           )}
         </section>
 
         {beside && (
           <div className="space-y-4 xl:sticky xl:top-8 xl:col-span-7 2xl:col-span-8">
             {hasSuggestions ? (
-              <Suggestions insights={insights} languageName={languageName} onPractice={onPractice} />
+              <Suggestions insights={insights} languageName={languageName} />
             ) : (
               <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
             )}
@@ -404,11 +476,13 @@ export default function ReportDashboard({
         )}
       </div>
 
-      {/* Every result, across the full width; two columns of rows once there is room for them. */}
-      <details hidden={partial} className="@container">
-        <summary className="cursor-pointer text-sm font-medium text-ink">All {insights.results.length} checked results</summary>
+      {/* In-range results come last, across the full width; two columns of rows once there is room for them. */}
+      <details hidden={partial || inRange.length === 0} className="@container">
+        <summary className="cursor-pointer text-sm font-medium text-ink">
+          {inRange.length} read as in the printed range{misread.length > 0 ? ". Check these against the paper too." : ""}
+        </summary>
         <ul className="mt-2 divide-y divide-line border-y border-line @6xl:columns-2 @6xl:gap-10">
-          {insights.results.map((r, idx) => (
+          {inRange.map((r, idx) => (
             <ResultRow key={idx} result={r} />
           ))}
         </ul>
@@ -421,6 +495,13 @@ export default function ReportDashboard({
           numeric range could be read. This is general fitness and food guidance, not a diagnosis. Discuss your
           results with your doctor before changing treatment.
         </span>
+      </p>
+      {/* Only what this screen really calls: Document AI reads the file, 105B copies the rows and writes the advice. */}
+      <p className="text-[13px] text-ink-3">
+        Read by Sarvam Document AI.{" "}
+        {hasSuggestions || insights.askDoctor.length > 0
+          ? `Explained in ${languageName} by Sarvam 105B.`
+          : "Results picked out by Sarvam 105B."}
       </p>
     </div>
   );
