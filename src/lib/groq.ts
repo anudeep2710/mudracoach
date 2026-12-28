@@ -1,7 +1,8 @@
 import { safeExternalFetch } from "@/lib/egress";
 import { rateLimit, type RateLimitOptions } from "@/lib/rateLimit";
 
-// Groq writes the warnings before a set and sums it up afterwards. It is not a Sarvam product and is never shown as one.
+// Groq is the backup writer of the warnings before a set and the summary after it, for when Sarvam 105B gives
+// nothing usable (app/api/spotter/words.ts). It is not a Sarvam product and is never shown as one.
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 /** The 20b model left mistakes out or returned nothing in about one call in three; this one did not. */

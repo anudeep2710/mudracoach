@@ -24,11 +24,11 @@ export const SARVAM_LIMIT: RateLimitOptions = { limit: 15, windowMs: 10 * 60 * 1
 /** Higher 10-minute burst limit for admin testing. */
 export const SARVAM_ADMIN_BURST_LIMIT: RateLimitOptions = { limit: 60, windowMs: 10 * 60 * 1000 };
 /** Per-IP ceiling across all accounts on that IP to stop multi-account credit drain. */
-export const SARVAM_IP_LIMIT: RateLimitOptions = { limit: 20, windowMs: 10 * 60 * 1000 };
+export const SARVAM_IP_LIMIT: RateLimitOptions = { limit: 90, windowMs: 10 * 60 * 1000 };
 /** Whole-instance ceiling so many distinct IPs cannot drain the credit balance together. */
 export const SARVAM_GLOBAL_LIMIT: RateLimitOptions = { limit: 80, windowMs: 10 * 60 * 1000 };
 /** Strict signup cap per IP to prevent throwaway account farming. */
-export const SIGNUP_IP_LIMIT: RateLimitOptions = { limit: 3, windowMs: 60 * 60 * 1000 };
+export const SIGNUP_IP_LIMIT: RateLimitOptions = { limit: 30, windowMs: 60 * 60 * 1000 };
 /** Sign-in attempts per email address, whatever IP they come from. */
 export const SIGNIN_EMAIL_LIMIT: RateLimitOptions = { limit: 10, windowMs: 10 * 60 * 1000 };
 /** Database writes (sessions, scans, logs, profile) per verified user. */

@@ -816,24 +816,33 @@ function envelope<T>(res: ApiResult<unknown>, normalize: (data: Json) => T): Sar
   };
 }
 
-// --- The coach's words (Groq writes them, Sarvam 105B translates them, except into English)
+// --- The coach's words (Sarvam 105B writes them; Groq is the backup)
+
+/** Who wrote the coach's words. */
+export type WordedBy = "sarvam" | "groq";
+
+/** `wordedBy` sits beside `data` in the answer. Without it the words are credited to the backup, never to Sarvam. */
+const wordedByOf = (res: ApiResult<unknown>): WordedBy => (res.ok && isRecord(res.data) && res.data.wordedBy === "sarvam" ? "sarvam" : "groq");
 
 export interface SpotterLinesData {
   /** Ways to say each warning in the user's language, or null when there are none. */
   lines: Lines | null;
   /** True when saved sentences were reused at no cost. */
   cached: boolean;
+  wordedBy: WordedBy;
 }
 
 export async function spotterLines(exercise: ExerciseName, languageCode: string): Promise<SarvamResult<SpotterLinesData>> {
-  return envelope<SpotterLinesData>(await request("/api/spotter/lines", jsonInit("POST", { exercise, languageCode })), (d) => {
+  const res = await request("/api/spotter/lines", jsonInit("POST", { exercise, languageCode }));
+  return envelope<SpotterLinesData>(res, (d) => {
     const lines = cleanLines(d.lines, exercise, languageCode);
-    return { lines: Object.keys(lines).length > 0 ? lines : null, cached: bool(d.cached) };
+    return { lines: Object.keys(lines).length > 0 ? lines : null, cached: bool(d.cached), wordedBy: wordedByOf(res) };
   });
 }
 
-export async function spotterSummary(input: SetSummaryInput, languageCode: string): Promise<SarvamResult<{ summary: string | null }>> {
-  return envelope(await request("/api/spotter/summary", jsonInit("POST", { ...input, languageCode })), (d) => ({ summary: strOrNull(d.summary) }));
+export async function spotterSummary(input: SetSummaryInput, languageCode: string): Promise<SarvamResult<{ summary: string | null; wordedBy: WordedBy }>> {
+  const res = await request("/api/spotter/summary", jsonInit("POST", { ...input, languageCode }));
+  return envelope(res, (d) => ({ summary: strOrNull(d.summary), wordedBy: wordedByOf(res) }));
 }
 
 // --- 1. Sarvam 105B chat ----------------------------------------------------

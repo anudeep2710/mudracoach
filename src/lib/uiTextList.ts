@@ -49,7 +49,7 @@ export const UI_TEXT: Record<string, Record<string, string>> = {
     "start_camera": "కెమెరా ప్రారంభించు",
     "target_reps": "లక్ష్యం",
     "target_hold": "లక్ష్యం సమయం",
-    "off": "ఆపివేయబడిన",
+    "off": "ఆఫ్",
     "setup_phone": "నా ఫోన్ సెట్ చేయండి",
     "setup_camera": "నా కెమెరాను ఏర్పాటు చేసుకోండి",
     "setup_step_side": "కెమెరా మిమ్మల్ని పక్క నుండి చూసేలా తిరగండి. మీ మొత్తం శరీరాన్ని ఆ చిత్రంలో, తల నుండి పాదాల వరకు ఉంచండి.",

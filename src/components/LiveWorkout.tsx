@@ -150,7 +150,7 @@ export interface LivePanelProps {
   starting: boolean;
   /** The large count, or the rest timer. */
   figure: React.ReactNode;
-  /** A short confirmation such as "Session saved.", shown for a few seconds. */
+  /** A short confirmation such as "Saved 3 reps.", shown for a few seconds. */
   notice: string | null;
   tone: string;
   status: string;

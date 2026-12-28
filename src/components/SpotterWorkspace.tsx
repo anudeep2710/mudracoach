@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Info, Mic, Play, Square, Volume2, VolumeX, Wind, X } from "lucide-react";
-import type { UseCoachResult } from "@/hooks/useCoach";
+import type { UseCoachResult, VoiceCue } from "@/hooks/useCoach";
 import { FormBand, LiveFigure, LivePanel, LiveTopBar, RestCountdown, VoiceLanguageSelect } from "@/components/LiveWorkout";
 import DailyTargetBar from "@/components/DailyTargetBar";
 import UiText from "@/components/UiText";
@@ -12,10 +12,10 @@ import TodayPanel from "@/components/TodayPanel";
 import type { UsePoseEngineResult } from "@/hooks/usePoseEngine";
 import * as api from "@/lib/api";
 import { langTag, lowerList, sentenceCase } from "@/lib/format";
-import { isEnglish, type IndianLanguage } from "@/lib/languages";
+import type { IndianLanguage } from "@/lib/languages";
 import type { OutdoorNow } from "@/lib/outdoor";
 import { cueTextFor } from "@/lib/pose/cueText";
-import { EXERCISES, FRONT_ADVISORY, type CueKey, type ExerciseName } from "@/lib/pose/rules";
+import { EXERCISES, FRONT_ADVISORY, parseInjuryFlags, type CueKey, type ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
 import { SMALL_SCREEN, useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWakeLock } from "@/hooks/useWakeLock";
@@ -39,6 +39,29 @@ const onGuard = () => Boolean((window.history.state as Record<string, unknown> |
 
 /** How long a tip stays on the full-screen set. */
 const LIVE_TIP_MS = 12_000;
+
+/** Whose voice was heard with a cue. A recording says the ready-made sentence, whatever words are on the screen. */
+function voiceCredit(cue: VoiceCue | null): string | null {
+  if (cue?.spokenBy === "browser") return "voice: your browser";
+  if (cue?.spokenBy !== "bulbul") return null;
+  return cue.recorded ? "voice: ready-made Sarvam Bulbul recording" : "voice: Sarvam Bulbul";
+}
+
+/** The camera checks that lib/pose/rules.ts makes stricter for these injury flags, in this exercise. */
+function stricterChecks(exercise: ExerciseName, flags: readonly string[]): string | null {
+  const { leftKnee, rightKnee, lowerBack, shoulders, neck } = parseInjuryFlags(flags);
+  const knee = leftKnee || rightKnee;
+  const checks: Record<ExerciseName, [boolean, string, string][]> = {
+    Squat: [[knee, "knee", "squat depth"], [lowerBack, "lower back", "forward lean"]],
+    Pushup: [[shoulders, "shoulders", "push-up depth"], [lowerBack, "lower back", "hip sag"]],
+    "Surya Namaskar": [[knee, "knee", "knee bend"], [lowerBack, "lower back", "hip sag"]],
+    "Desk Posture": [[neck, "neck", "side-view head position"], [lowerBack, "lower back", "side-view slouching"], [shoulders, "shoulders", "shoulder level"]],
+  };
+  const used = checks[exercise].filter(([flagged]) => flagged);
+  if (used.length === 0) return null;
+  const list = (words: string[]) => words.join(", ").replace(/, ([^,]*)$/, " and $1");
+  return `For your flagged ${list(used.map((c) => c[1]))}, the camera checks ${list(used.map((c) => c[2]))} more strictly.`;
+}
 
 interface SpotterWorkspaceProps {
   user: UserProfile;
@@ -170,6 +193,7 @@ export default function SpotterWorkspace({
   };
 
   const toggleVoiceCommand = async () => {
+    coach.unlockVoice(); // before any waiting: the spoken answer comes seconds after this tap
     if (recording) {
       shouldSubmitRef.current = true;
       recorderRef.current?.stop();
@@ -213,7 +237,13 @@ export default function SpotterWorkspace({
     }
   };
 
+  const checkForm = () => {
+    coach.unlockVoice();
+    onCheckForm();
+  };
+
   const handleSimulateDrift = () => {
+    coach.unlockVoice();
     engine.setDemoScenario("drift");
     setTimeout(() => {
       void coach.evaluateForm({ pose: engine.getSnapshot(), autoSpeak: true });
@@ -221,6 +251,7 @@ export default function SpotterWorkspace({
   };
 
   const handleSimulateAligned = () => {
+    coach.unlockVoice();
     engine.setDemoScenario("good");
     setTimeout(() => {
       void coach.evaluateForm({ pose: engine.getSnapshot(), autoSpeak: true });
@@ -331,11 +362,13 @@ export default function SpotterWorkspace({
   const autoSaveSet = async () => {
     const pose = engine.getSnapshot();
     savingSetRef.current = true;
+    // Started first: it reads the measured form score, which finishSet clears.
+    const saving = coach.saveSession(pose, { keepOnFailure: true });
     void coach.finishSet(pose);
     engine.resetCounter();
     startRest();
     try {
-      const ok = await coach.saveSession(pose, { keepOnFailure: true });
+      const ok = await saving;
       if (mountedRef.current && ok && pose.exercise === "Desk Posture") setHoldSaved(true);
     } finally {
       savingSetRef.current = false;
@@ -462,21 +495,24 @@ export default function SpotterWorkspace({
   };
 
   const source = coach.warningSource;
-  /** Who wrote the sentence on screen, or what is being prepared when none is. */
-  const credit = (byGroq: boolean | null) =>
-    byGroq === true
-      ? isEnglish(language.code)
-        ? "Worded by Groq"
-        : "Groq + Sarvam 105B"
-      : engine.source !== "live"
-      ? null
-      : source.state === "writing"
-      ? "Groq is writing your warnings"
-      : byGroq === false || source.state !== "groq"
-      ? "Ready-made sentence · voice recorded with Sarvam Bulbul"
-      : "Groq's warnings are ready";
-  const voiceCredit = coach.voiceCue && !coach.voiceCue.auto && !coach.voiceCue.wordedBy ? null : credit(coach.voiceCue ? coach.voiceCue.wordedBy === "groq" : null);
-  const screenCredit = credit(coach.isGroqLine(shownCue) || (liveTip !== null && coach.voiceCue?.wordedBy === "groq") ? true : stillWrong ? false : null);
+  /** Who wrote the words on screen, and whose voice was heard with them. */
+  const wordsCredit = (wordedBy: api.WordedBy | null | undefined, cue: VoiceCue | null) => {
+    const voice = voiceCredit(cue);
+    if (!wordedBy) return cue?.recorded ? "Ready-made sentence · voice recorded with Sarvam Bulbul" : voice ? `Ready-made sentence · ${voice}` : "Ready-made sentence";
+    return `${wordedBy === "sarvam" ? "Worded by Sarvam 105B" : "Backup wording"}${voice ? ` · ${voice}` : ""}`;
+  };
+  /** What is being prepared, while no sentence is on screen. */
+  const preparing = engine.source !== "live" ? null : source.state === "writing" ? "Writing your warnings" : source.state === "written" ? "Your warnings are ready" : null;
+  // A coach reply is neither a written warning nor a ready-made one, so only its voice is credited.
+  const cueCredit = !coach.voiceCue ? preparing : coach.voiceCue.auto || coach.voiceCue.wordedBy || coach.voiceCue.recorded ? wordsCredit(coach.voiceCue.wordedBy, coach.voiceCue) : voiceCredit(coach.voiceCue);
+  const screenCredit =
+    liveTip !== null
+      ? cueCredit
+      : stillWrong || coach.warningWordedBy(shownCue)
+      ? wordsCredit(coach.warningWordedBy(shownCue), null)
+      : preparing;
+  /** The reply was ready but the phone did not let it sound, so the user is told which button plays it. */
+  const unheard = coach.voiceCue?.unheard === true;
 
   const setMessages = (
     <div role="status" className={`space-y-2 empty:hidden ${immersive ? "text-base text-stage-ink-2" : "text-[13px] text-ink-2"}`}>
@@ -576,6 +612,7 @@ export default function SpotterWorkspace({
     </section>
   );
 
+  const stricter = stricterChecks(exercise, user.injuryFlags);
   const context = [
     `Cues in ${language.name}`,
     user.injuryFlags.length > 0 ? `Focus area: ${lowerList(user.injuryFlags)}` : null,
@@ -596,6 +633,17 @@ export default function SpotterWorkspace({
   const cueText =
     coach.voiceCue?.text || `Tap Check form or speak in ${language.name} for a cue`;
 
+  const seeCorrection = (
+    <button
+      type="button"
+      onClick={handleSimulateDrift}
+      disabled={coach.busy.evaluating}
+      className={smallScreen ? "btn btn-secondary btn-lg w-full" : "btn btn-secondary"}
+    >
+      See a correction
+    </button>
+  );
+
   const formActions = (
     <>
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -615,14 +663,7 @@ export default function SpotterWorkspace({
             <div className="flex flex-wrap items-center gap-2">
               {engine.source === "demo" && (
                 <>
-                  <button
-                    type="button"
-                    onClick={handleSimulateDrift}
-                    disabled={coach.busy.evaluating}
-                    className="btn btn-secondary"
-                  >
-                    See a correction
-                  </button>
+                  {!smallScreen && seeCorrection}
                   <button
                     type="button"
                     onClick={handleSimulateAligned}
@@ -633,7 +674,7 @@ export default function SpotterWorkspace({
                   </button>
                 </>
               )}
-              <button type="button" onClick={onCheckForm} disabled={coach.busy.evaluating} className="btn btn-secondary">
+              <button type="button" onClick={checkForm} disabled={coach.busy.evaluating} className="btn btn-secondary">
                 {coach.busy.evaluating
                   ? "Checking"
                   : engine.source === "demo"
@@ -800,6 +841,13 @@ export default function SpotterWorkspace({
               </button>
             </div>
 
+            {coach.coach && unheard && (
+              <p role="alert" className="well flex items-center gap-2 px-3 py-2 text-sm font-medium text-ink">
+                <Volume2 className="size-4 shrink-0" />
+                {replyAlreadyInLang ? "Tap Play reply to hear the voice" : "Tap Translate and play to hear the voice"}
+              </p>
+            )}
+
             {coach.coach ? (
               <>
                 <p lang={coach.translation?.text ? nativeLang : undefined} className="native text-sm text-ink">
@@ -836,6 +884,7 @@ export default function SpotterWorkspace({
       </button>
       {/* Without a sidebar a camera problem is explained under the button. On a laptop it is in the picture. */}
       {cameraProblem}
+      {smallScreen && engine.source === "demo" && seeCorrection}
       {targetChoice}
       <button type="button" aria-expanded={setupOpen} onClick={() => (setupOpen ? closeSetup() : setSetupAsked(true))} className="btn btn-secondary btn-lg w-full">
         {word(smallScreen ? "setup_phone" : "setup_camera")}
@@ -855,7 +904,14 @@ export default function SpotterWorkspace({
             {context.join(" · ")}
             {context.length === 1 && !user.activePhysioNote && ". Prop your phone against your water bottle and step back"}
           </p>
-          {user.activePhysioNote && <p className="page-sub">Physio note saved. Used in coach replies only; the camera does not follow it.</p>}
+          {(stricter || user.activePhysioNote) && (
+            <p className="page-sub">{[stricter, user.activePhysioNote ? "Your physio note guides the coach's replies." : null].filter(Boolean).join(" ")}</p>
+          )}
+          {!smallScreen && engine.camera === "off" && (
+            <p className="page-sub">
+              Reviewing at a desk? Pick Desk posture to test live tracking from your chair, or open See a correction to watch the demo figure.
+            </p>
+          )}
         </div>
 
         <div className="seg no-scrollbar w-full sm:w-auto sm:shrink-0 sm:flex-nowrap [&>button]:whitespace-nowrap max-sm:flex-nowrap max-sm:justify-between max-sm:overflow-x-auto max-sm:[&>button]:px-2 max-[389px]:grid max-[389px]:grid-cols-2" role="group" aria-label="Exercise">
@@ -947,6 +1003,7 @@ export default function SpotterWorkspace({
                       </p>
                     )}
                     {micError && <p role="alert" className="text-base text-stage-ink-2">{micError}</p>}
+                    {unheard && liveTip !== null && <p role="alert" className="text-base font-medium text-stage-ink">Tap the play button to hear the voice</p>}
                     {screenCredit && <p className="live-credit text-sm text-stage-ink-2">{screenCredit}</p>}
                     {setMessages}
                     {unsavedNotice}
@@ -958,7 +1015,7 @@ export default function SpotterWorkspace({
                 onSave={() => void handleSaveSet()}
                 onReset={resetCount}
                 checking={coach.busy.evaluating}
-                onCheckForm={onCheckForm}
+                onCheckForm={checkForm}
                 callsLeft={aiCallsLeft}
                 recording={recording}
                 transcribing={coach.busy.voice}
@@ -979,9 +1036,10 @@ export default function SpotterWorkspace({
                   <Volume2 />
                   <span>
                     Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
-                    {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
+                    {cueCredit && <span> · {cueCredit}</span>}
                   </span>
                 </div>
+                {unheard && <p className="mt-1 text-sm font-medium text-stage-ink">Tap Replay to hear the voice</p>}
                 <p
                   lang={coach.voiceCue?.text ? nativeLang : undefined}
                   className="native mt-1 line-clamp-2 text-sm text-stage-ink"
@@ -1011,9 +1069,10 @@ export default function SpotterWorkspace({
                 <Volume2 className="size-3.5" />
                 <span>
                   Voice cue · <span lang={nativeLang}>{language.nativeName}</span>
-                  {voiceCredit && <span title={source.reason ?? undefined}> · {voiceCredit}</span>}
+                  {cueCredit && <span> · {cueCredit}</span>}
                 </span>
               </div>
+              {unheard && <p className="mt-1 text-sm font-medium text-ink">Tap Replay to hear the voice</p>}
               <p lang={coach.voiceCue?.text ? nativeLang : undefined} className="native mt-1 text-sm text-ink">
                 {cueText}
               </p>

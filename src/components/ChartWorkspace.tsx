@@ -28,6 +28,12 @@ const DOC_TYPES = [
   { value: "food_label", label: "Food label", hint: "The text is read and saved. You can then look up the product to see its nutrition grade, sugars, salt and fat." },
 ] as const;
 
+// Made-up documents for someone with nothing to upload. They go through the same steps as a file of the user's own.
+const SAMPLE_DOCUMENTS = [
+  { docType: "blood_report", label: "Try a sample blood report", path: "/samples/sample-blood-report.png" },
+  { docType: "physio_note", label: "Try a sample physio note", path: "/samples/sample-physio-note.png" },
+] as const;
+
 const ACCEPTED_TYPES = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
 
 function formatSize(bytes: number): string {
@@ -79,11 +85,50 @@ export default function ChartWorkspace({
     return () => URL.revokeObjectURL(picked.url);
   }, [picked]);
 
+  // A sample that is still loading is dropped when the user chooses or submits a file meanwhile.
+  const sampleRequest = useRef(0);
+  const [loadingSample, setLoadingSample] = useState(false);
+  const [sampleError, setSampleError] = useState(false);
+  const cancelSample = () => {
+    sampleRequest.current++;
+    setLoadingSample(false);
+    setSampleError(false);
+  };
+  useEffect(
+    () => () => {
+      sampleRequest.current++;
+    },
+    []
+  );
+
+  const pickFile = (file: File) => {
+    cancelSample();
+    setPicked({ file, url: URL.createObjectURL(file) });
+  };
+
   const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    setPicked({ file, url: URL.createObjectURL(file) });
+    pickFile(file);
+  };
+
+  const pickSample = async (sample: (typeof SAMPLE_DOCUMENTS)[number]) => {
+    const request = ++sampleRequest.current;
+    setLoadingSample(true);
+    setSampleError(false);
+    try {
+      const res = await fetch(sample.path);
+      if (!res.ok) throw new Error("sample not found");
+      const blob = await res.blob();
+      if (request !== sampleRequest.current) return;
+      setDocType(sample.docType);
+      pickFile(new File([blob], sample.path.split("/").pop() ?? "sample.png", { type: "image/png" }));
+    } catch {
+      if (request !== sampleRequest.current) return;
+      setLoadingSample(false);
+      setSampleError(true);
+    }
   };
 
   // The file's card stays while it is being read. It goes once the document opens, and stays if the read
@@ -100,6 +145,7 @@ export default function ChartWorkspace({
   const submitPicked = () => {
     if (!picked || pickedProblem || coach.busy.scanning || saving) return;
     const { file } = picked;
+    cancelSample();
     sentFrom.current = { doc: coach.document };
     setConfirmation(null);
     setSaveError(null);
@@ -251,6 +297,32 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                 </div>
               </button>
             )}
+
+            <div className="w-full space-y-2">
+              <p className="text-[13px] text-ink-2">No document with you? Use a sample of a made-up person.</p>
+              <div className="flex flex-wrap gap-2">
+                {SAMPLE_DOCUMENTS.map((sample) => (
+                  <button
+                    key={sample.docType}
+                    type="button"
+                    onClick={() => void pickSample(sample)}
+                    disabled={loadingSample || coach.busy.scanning || saving}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    <FileText />
+                    {sample.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-ink-3">
+                Reading a sample uses your AI calls and is saved to your scans, like any other document.
+              </p>
+              {sampleError && (
+                <p role="alert" className="text-[13px] text-bad">
+                  Could not load the sample. Try again.
+                </p>
+              )}
+            </div>
           </section>
 
           {picked && (

@@ -18,11 +18,11 @@ import { clipSource, clipUrlFor, clipUrlForText, loadClips, sayRepNumber, stopRe
 import { cleanLines, cuesFor, sharedCue, type Lines } from "@/lib/coachLines";
 import { condenseDocumentText } from "@/lib/docCondense";
 import { insightsFromRecord, looksLikeLabReport, outOfRange, resultLine, scanRecordFields, type ReportInsights } from "@/lib/labInsights";
-import { isEnglish, type IndianLanguage } from "@/lib/languages";
+import type { IndianLanguage } from "@/lib/languages";
 import { cueTextFor } from "@/lib/pose/cueText";
 import type { CueKey, ExerciseName } from "@/lib/pose/rules";
 import type { PoseTelemetry } from "@/lib/pose/telemetry";
-import { countWarning, createSetStats, setFacts, stepSetStats } from "@/lib/pose/setStats";
+import { countWarning, createSetStats, setFacts, stepSetStats, type SetStats } from "@/lib/pose/setStats";
 import { voiceStyle } from "@/lib/voiceStyle";
 import type {
   DocumentScan,
@@ -45,18 +45,32 @@ const VOICE_START_MS = 1500;
 const LINE_MAX_MS = 6000;
 /** The summary after a set is two sentences. */
 const SUMMARY_MAX_MS = 20_000;
-/** Groq's sentences are kept on this device, so they are paid for once. They hold nothing about the user. */
-const LINES_KEY = "mudracoach-lines-v1";
+/** How long "Saved 3 reps" also answers a second press of Save, instead of "No reps counted yet". */
+const JUST_SAVED_MS = 6000;
+/**
+ * Sentences worded by Sarvam are kept on this device, so they are paid for once. They hold nothing about the user.
+ * Backup wording is not kept, so Sarvam is asked again on the next visit. (v1 did not say who wrote the sentences.)
+ */
+const LINES_KEY = "mudracoach-lines-v2";
+/** Sentences with who wrote them. */
+interface WordedLines {
+  lines: Lines;
+  wordedBy: api.WordedBy;
+}
 const linesKey = (exercise: ExerciseName, languageCode: string) => `${LINES_KEY}|${exercise}|${languageCode}`;
 
-function readSavedLines(exercise: ExerciseName, languageCode: string): Lines | null {
+/** Only sentences by Sarvam are ever saved. */
+function readSavedLines(exercise: ExerciseName, languageCode: string): WordedLines | null {
   try {
     const lines = cleanLines(JSON.parse(window.localStorage.getItem(linesKey(exercise, languageCode)) ?? "null"), exercise, languageCode);
-    return Object.keys(lines).length > 0 ? lines : null;
+    return Object.keys(lines).length > 0 ? { lines, wordedBy: "sarvam" } : null;
   } catch {
     return null;
   }
 }
+
+/** A twentieth of a second of silence, played inside a tap so the reply that follows is allowed to sound. */
+const SILENCE = `data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACA${"gICA".repeat(133)}`;
 
 /** True when the browser can read this language aloud for free, or has not loaded its voices yet. */
 function hasFreeVoice(languageCode: string): boolean {
@@ -66,6 +80,70 @@ function hasFreeVoice(languageCode: string): boolean {
 }
 /** True when the user should be told something: bad form, or not in view. */
 const needsCue = (pose: PoseTelemetry | null): pose is PoseTelemetry => pose?.source === "live" && (!pose.tracked || pose.status !== "good");
+
+// ---------------------------------------------------------------------------
+// Measured form score
+// ---------------------------------------------------------------------------
+
+/** A rep, or a set, is scored only when the form could be judged for this share of it. As in the set summary. */
+const JUDGED_SHARE = 0.7;
+
+/** What the camera saw of the form in one set. */
+export interface FormTally {
+  /** Reps whose form could be judged, and those of them without any form problem. */
+  judged: number;
+  clean: number;
+  /** The rep being done: time since the user was first seen in it, and the part in which the form was judged. */
+  repMs: number;
+  repSeenMs: number;
+  /** For holds: time the form was judged, and the part of it in good form. */
+  seenMs: number;
+  goodMs: number;
+}
+
+export const NO_FORM: FormTally = { judged: 0, clean: 0, repMs: 0, repSeenMs: 0, seenMs: 0, goodMs: 0 };
+
+/** One reading later. `before` and `after` are the set's counts around `stepSetStats` for this same `pose`. */
+export function stepFormTally(tally: FormTally, before: SetStats, after: SetStats, pose: PoseTelemetry): FormTally {
+  const restarted = before.exercise !== pose.exercise || pose.reps < before.reps;
+  const from = restarted ? createSetStats(pose.exercise) : before;
+  const last = restarted ? NO_FORM : tally;
+  const seen = after.watchedMs - from.watchedMs;
+  const repSeenMs = last.repSeenMs + seen;
+  const next: FormTally = {
+    ...last,
+    repSeenMs,
+    repMs: repSeenMs > 0 ? last.repMs + after.liveMs - from.liveMs : 0,
+    seenMs: last.seenMs + seen,
+    goodMs: last.goodMs + (pose.status === "good" ? seen : 0),
+  };
+  const reps = pose.reps - from.reps;
+  if (reps <= 0) return next;
+  const wrong = (Object.keys(after.badReps) as CueKey[]).some((key) => (after.badReps[key] ?? 0) > (from.badReps[key] ?? 0));
+  if (wrong || (repSeenMs > 0 && repSeenMs >= next.repMs * JUDGED_SHARE)) {
+    next.judged += reps;
+    if (!wrong) next.clean += reps;
+  }
+  return { ...next, repMs: 0, repSeenMs: 0 };
+}
+
+/**
+ * The set's score, 0 to 100: the share of judged reps without a form problem, or of judged time in good form for a
+ * hold. Null when too little was judged, for example squats done facing the camera, which are only counted.
+ */
+export function measuredFormScore(tally: FormTally, pose: PoseTelemetry): number | null {
+  if (pose.exercise === "Desk Posture") return tally.seenMs >= 1000 ? Math.round((tally.goodMs / tally.seenMs) * 100) : null;
+  if (tally.judged === 0 || tally.judged < pose.reps * JUDGED_SHARE) return null;
+  return Math.round((tally.clean / tally.judged) * 100);
+}
+
+/** "Saved 3 reps", or the seconds of a hold. */
+export function savedText(pose: Pick<PoseTelemetry, "exercise" | "reps" | "holdSeconds">): string {
+  const hold = pose.exercise === "Desk Posture";
+  const n = hold ? pose.holdSeconds : pose.reps;
+  if (n === 0) return "Set saved";
+  return `Saved ${n} ${hold ? "second" : "rep"}${n === 1 ? "" : "s"}`;
+}
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -128,14 +206,18 @@ export interface VoiceCue {
   auto?: boolean;
   /** The fixed sentence this is, so it can be shown again in another language. */
   cueKey?: CueKey;
-  /** Set when Groq worded the text (and, except in English, Sarvam 105B translated it). Missing for ready-made phrases. */
-  wordedBy?: "groq";
+  /** Who worded the text: Sarvam 105B, or the backup. Missing for ready-made phrases and coach replies. */
+  wordedBy?: api.WordedBy;
+  /** What was heard is the recorded Sarvam Bulbul sentence for `cueKey`, which can differ from the words in `text`. */
+  recorded?: boolean;
+  /** There was something to play, but the browser did not allow it. A tap on the play button makes it heard. */
+  unheard?: boolean;
 }
 
 /** Whose sentences the warnings use for this exercise and language. */
 export interface WarningSource {
-  state: "ready-made" | "writing" | "groq";
-  /** Why the ready-made sentences are used, when Groq's were asked for. */
+  state: "ready-made" | "writing" | "written";
+  /** Why the ready-made sentences are used, when written ones were asked for. */
   reason: string | null;
 }
 
@@ -297,13 +379,15 @@ export interface UseCoachResult {
   /** A form problem lasted: speak the instant phrase, and fetch a tip for this exact fault. */
   correctForm: (pose: PoseTelemetry) => void;
   warningSource: WarningSource;
-  /** Has Groq write the warnings for this exercise and language, unless they are already here. */
+  /** Has the server write the warnings for this exercise and language, unless they are already here. */
   prepareWarnings: (exercise: ExerciseName, languageCode: string) => Promise<void>;
-  /** The sentence for a mistake: Groq's when there is one, else the ready-made one. */
+  /** The sentence for a mistake: the written one when there is one, else the ready-made one. */
   warningText: (cueKey: CueKey) => string;
-  /** True when that sentence is one of Groq's. */
-  isGroqLine: (cueKey: CueKey) => boolean;
-  /** The set is over: Groq sums up what was counted in it. `pose` is its last reading. */
+  /** Who wrote that sentence. Null for a ready-made one. */
+  warningWordedBy: (cueKey: CueKey) => api.WordedBy | null;
+  /** Call first thing inside a tap whose spoken answer comes later: phones only play what a tap has allowed. */
+  unlockVoice: () => void;
+  /** The set is over: the server sums up what was counted in it. `pose` is its last reading. */
   finishSet: (pose?: PoseTelemetry) => Promise<void>;
   /** The set was thrown away: nothing is said about it. */
   dropSet: () => void;
@@ -476,6 +560,12 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   /** Only the newest re-read of the saved sets may write them. */
   const setsRefreshRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** The one element that speaks requested replies. Once a tap has played it, a phone lets it play again later. */
+  const replyAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceUnlockedRef = useRef(false);
+  /** Goes up each time speech is stopped, so a reply that was cut short is not reported as blocked. */
+  const stopsRef = useRef(0);
+  const lastSavedRef = useRef<{ text: string; at: number } | null>(null);
   const localIdRef = useRef(0);
   /** The last Prism evaluation, kept so `saveSession` can persist it with the session. */
   const lastEvalRef = useRef<{ event: api.NewPrismEventInput; exercise: string; swappedExercise: string | null } | null>(null);
@@ -494,13 +584,14 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   // --- pose ---------------------------------------------------------------
 
-  /** Groq's sentences by exercise and language. */
-  const linesRef = useRef(new Map<string, Lines>());
+  /** The written sentences by exercise and language. */
+  const linesRef = useRef(new Map<string, WordedLines>());
   const linesPendingRef = useRef(new Set<string>());
   const [warningSource, setWarningSource] = useState<WarningSource>({ state: "ready-made", reason: null });
   /** Which way of saying it comes next, and which mistakes were told since the form was last right. */
   const waysRef = useRef<{ next: Partial<Record<CueKey, number>>; told: Set<CueKey> }>({ next: {}, told: new Set() });
   const setStatsRef = useRef(createSetStats("Squat"));
+  const formTallyRef = useRef(NO_FORM);
   /** Bulbul refused in this set, so it is not asked again until the next one. */
   const noBulbulRef = useRef(false);
 
@@ -508,7 +599,11 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     const last = poseRef.current;
     if (!last || last.source !== pose.source || last.exercise !== pose.exercise || pose.reps < last.reps) noBulbulRef.current = false;
     poseRef.current = pose;
-    if (pose.source === "live") setStatsRef.current = stepSetStats(setStatsRef.current, pose, performance.now());
+    if (pose.source === "live") {
+      const before = setStatsRef.current;
+      setStatsRef.current = stepSetStats(before, pose, performance.now());
+      formTallyRef.current = stepFormTally(formTallyRef.current, before, setStatsRef.current, pose);
+    }
     // Only the user's own camera counts as their reps.
     const nextReps = pose.source === "live" ? pose.reps : 0;
     if (nextReps !== repsRef.current) {
@@ -528,7 +623,24 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   /** A set summary waiting for the warning being spoken. It comes before any later warning and is not dropped. */
   const waitingSummaryRef = useRef<(() => void) | null>(null);
 
+  const unlockVoice = useCallback(() => {
+    if (typeof window === "undefined" || voiceUnlockedRef.current) return;
+    const audio = (replyAudioRef.current ??= new Audio());
+    if (audioRef.current === audio) {
+      if (!audio.paused) return; // a reply is being heard, so it is allowed already
+      audioRef.current = null;
+    }
+    audio.src = SILENCE;
+    audio.play().then(
+      () => {
+        voiceUnlockedRef.current = true;
+      },
+      () => undefined // not inside a tap, or a reply took its place: the next tap tries again
+    );
+  }, []);
+
   const stopAudio = useCallback(() => {
+    stopsRef.current += 1;
     stopRepNumber();
     if (audioRef.current) {
       audioRef.current.pause();
@@ -574,14 +686,15 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   }, []);
 
   /**
-   * Shows an automatic correction and speaks it. A recorded clip starts at once and is free. Without one the
+   * Shows an automatic correction and speaks it. A recorded Sarvam Bulbul clip starts at once and is free, also
+   * when the words shown were written for this set and differ a little from the recording. Without a clip the
    * browser's own voice, also free, goes next; Bulbul speaks when the browser has no voice for the language,
    * or when that voice does not start.
    */
   const speakAuto = useCallback(
-    (text: string, languageCode: string, opts: { cueKey?: CueKey; wordedBy?: "groq"; summary?: boolean }) => {
-      const show = (spokenBy: VoiceCue["spokenBy"], mode: RecordMode = "preview", latencyMs: number | null = null) =>
-        setVoiceCue({ text, languageCode, mode, latencyMs, spokenBy, auto: !opts.summary, cueKey: opts.cueKey, ...(opts.wordedBy ? { wordedBy: opts.wordedBy } : {}) });
+    (text: string, languageCode: string, opts: { cueKey?: CueKey; wordedBy?: api.WordedBy; summary?: boolean }) => {
+      const show = (spokenBy: VoiceCue["spokenBy"], mode: RecordMode = "preview", latencyMs: number | null = null, recorded = false) =>
+        setVoiceCue({ text, languageCode, mode, latencyMs, spokenBy, auto: !opts.summary, cueKey: opts.cueKey, recorded, wordedBy: opts.wordedBy });
       // Never talk over a reply the user asked for: the correction is shown, not spoken.
       if (typeof window === "undefined" || requestedSpeechPlaying()) return show("none");
 
@@ -677,8 +790,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       }
       };
 
-      const clip = opts.cueKey && !opts.wordedBy ? clipUrlFor(opts.cueKey, languageCode) : null;
-      if (!clip) return viaBrowser();
+      const clip = opts.cueKey ? clipUrlFor(opts.cueKey, languageCode) : null;
+      if (!clip || wordingToSpeak(text, clip !== null) !== null) return viaBrowser();
       const audio = new Audio(clipSource(clip));
       audio.playbackRate = voiceStyle(userRef.current?.coachingTone).rate;
       line.audio = audio;
@@ -691,7 +804,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       };
       audio.onended = done;
       audio.onerror = giveUp;
-      show("bulbul", "live");
+      show("bulbul", "live", null, true);
       audio.play().catch(giveUp);
     },
     [markProduct, requestedSpeechPlaying, stopAudio]
@@ -699,19 +812,25 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   /** Bulbul first; the browser's voice only when the server says no Sarvam audio was made. */
   const speak = useCallback(
-    async (text: string, languageCode: string, wordedBy?: "groq"): Promise<VoiceCue | null> => {
+    async (text: string, languageCode: string, from: Pick<VoiceCue, "wordedBy" | "cueKey"> = {}): Promise<VoiceCue | null> => {
       const forUser = userRef.current?.id ?? null;
       const gen = sessionGenRef.current;
-      // A fixed sentence is already recorded, so saying it needs no AI call.
-      const clip = clipUrlForText(text, languageCode);
+      /** Always the same element, so the permission a tap gave it lasts. A new source resets the speed. */
+      const play = (src: string, rate = 1): Promise<boolean> => {
+        const audio = (replyAudioRef.current ??= new Audio());
+        audio.src = src;
+        audio.playbackRate = rate;
+        audioRef.current = audio;
+        return audio.play().then(() => true, () => false);
+      };
+      // The sentence for a mistake is already recorded, so saying it needs no AI call.
+      const clip = (from.cueKey && clipUrlFor(from.cueKey, languageCode)) || clipUrlForText(text, languageCode);
       if (clip) {
         stopAudio();
-        const audio = new Audio(clipSource(clip));
-        audio.playbackRate = voiceStyle(userRef.current?.coachingTone).rate;
-        audioRef.current = audio;
-        const played = await audio.play().then(() => true, () => false);
-        if (sessionGenRef.current !== gen) return null;
-        const cue: VoiceCue = { text, languageCode, mode: "live", latencyMs: null, spokenBy: played ? "bulbul" : "none", ...(wordedBy ? { wordedBy } : {}) };
+        const stops = stopsRef.current;
+        const played = await play(clipSource(clip), voiceStyle(userRef.current?.coachingTone).rate);
+        if (sessionGenRef.current !== gen || stopsRef.current !== stops) return null;
+        const cue: VoiceCue = { text, languageCode, mode: "live", latencyMs: null, spokenBy: played ? "bulbul" : "none", recorded: true, unheard: !played, ...from };
         setVoiceCue(cue);
         return cue;
       }
@@ -725,27 +844,33 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       markProduct("bulbul", res.mode, res.reason, res.latencyMs);
 
       let spokenBy: VoiceCue["spokenBy"] = "none";
+      let unheard = false; // the browser blocked it; the cue text is still shown
       stopAudio();
+      const stops = stopsRef.current;
       if (res.mode === "live" && res.data.audioBase64) {
-        try {
-          const audio = new Audio(base64AudioUrl(res.data.audioBase64));
-          audioRef.current = audio;
-          await audio.play();
-          spokenBy = "bulbul";
-        } catch {
-          spokenBy = "none"; // e.g. the browser blocked autoplay; the cue text is still shown
-        }
+        if (await play(base64AudioUrl(res.data.audioBase64))) spokenBy = "bulbul";
+        else unheard = true;
       } else if (res.data.browserSpeechFallback && typeof window !== "undefined" && "speechSynthesis" in window) {
-        try {
+        const synth = window.speechSynthesis;
+        const voices = synth.getVoices();
+        const voice = voiceForLanguage(voices, languageCode);
+        // An empty list only means the voices are not loaded yet. Without a voice, another tap would not help either.
+        if (voice || voices.length === 0) {
           const utterance = new SpeechSynthesisUtterance(res.data.text || text);
           utterance.lang = languageCode;
+          if (voice) utterance.voice = voice;
           const style = voiceStyle(userRef.current?.coachingTone);
           utterance.rate = style.rate;
           utterance.pitch = style.pitch;
-          window.speechSynthesis.speak(utterance);
-          spokenBy = "browser";
-        } catch {
-          spokenBy = "none";
+          const started = await new Promise<boolean>((resolve) => {
+            utterance.onstart = () => resolve(true);
+            utterance.onerror = () => resolve(false);
+            window.setTimeout(() => resolve(false), VOICE_START_MS);
+            synth.speak(utterance);
+          });
+          if (started) spokenBy = "browser";
+          else unheard = true;
+          if (!started && stopsRef.current === stops) synth.cancel();
         }
       }
 
@@ -753,7 +878,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         stopAudio();
         return null;
       }
-      const cue: VoiceCue = { text, languageCode, mode: res.mode, latencyMs: res.latencyMs, spokenBy, ...(wordedBy ? { wordedBy } : {}) };
+      if (stopsRef.current !== stops) return null; // something newer has been said or shown since
+      const cue: VoiceCue = { text, languageCode, mode: res.mode, latencyMs: res.latencyMs, spokenBy, unheard, ...from };
       setVoiceCue(cue);
       return cue;
     },
@@ -771,13 +897,14 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
   );
 
   const replayCue = useCallback(async () => {
+    unlockVoice();
     const cue = voiceCueRef.current;
     if (!cue) {
       setNotice({ kind: "info", text: "There is no coaching cue yet. Run a form check first." });
       return;
     }
-    await speak(cue.text, cue.languageCode, cue.wordedBy);
-  }, [speak]);
+    await speak(cue.text, cue.languageCode, { wordedBy: cue.wordedBy, cueKey: cue.cueKey });
+  }, [speak, unlockVoice]);
 
   // --- history ------------------------------------------------------------
 
@@ -822,6 +949,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     autoAudioRef.current.clear();
     noBulbulRef.current = false;
     setStatsRef.current = createSetStats("Squat");
+    formTallyRef.current = NO_FORM;
+    lastSavedRef.current = null;
     setVoiceCommand(null);
     setTranslation(null);
     setParentsMessage(null);
@@ -912,6 +1041,13 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       return false;
     }
 
+    // The count goes back to 0 after a save. Pressing Save again just then is answered with what was saved.
+    const justSaved = lastSavedRef.current;
+    if (justSaved && Date.now() - justSaved.at < JUST_SAVED_MS && (pose.exercise === "Desk Posture" ? pose.holdSeconds : pose.reps) === 0) {
+      setNotice({ kind: "info", text: justSaved.text });
+      return false;
+    }
+
     // An empty set would count as a day trained. Desk posture is held, not repeated, so it never has reps.
     if (pose.reps === 0 && pose.exercise !== "Desk Posture") {
       setNotice({ kind: "info", text: "No reps counted yet. Do at least one rep, then save the set." });
@@ -919,6 +1055,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     }
 
     const lastEval = lastEvalRef.current && lastEvalRef.current.exercise === pose.exercise ? lastEvalRef.current : null;
+    // Without an AI form check the score is what the camera measured, up to and including this last reading.
+    const counted = stepSetStats(setStatsRef.current, pose, performance.now());
+    const measured = measuredFormScore(stepFormTally(formTallyRef.current, setStatsRef.current, counted, pose), pose);
     const usesKnee = pose.exercise === "Squat" || pose.exercise === "Surya Namaskar";
     const usesBack = pose.exercise === "Squat" || pose.exercise === "Desk Posture";
 
@@ -935,7 +1074,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       reps: pose.reps,
       avgKneeAngle: usesKnee ? pose.lastRepBottomAngle ?? (countedSquat ? null : pose.kneeAngle) : null,
       avgBackAngle: usesBack ? pose.lastRepMinBackAngle ?? (countedSquat ? null : pose.backAngle) : null,
-      formScore: lastEval ? Math.round(lastEval.event.formScore * 100) : null,
+      formScore: lastEval ? Math.round(lastEval.event.formScore * 100) : measured,
       swappedExercise: lastEval?.swappedExercise ?? null,
       languageCode: languageRef.current.code,
       // "live" means a real Sarvam result is attached. Reps counted on-device alone do not make it live.
@@ -957,10 +1096,9 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     }
     lastEvalRef.current = null; // this Prism event is now stored; do not attach it to another session
     addSaved([res.data.session]);
-    setNotice({
-      kind: "info",
-      text: res.data.prismEvent ? "Session saved with its Prism form check." : "Session saved.",
-    });
+    const text = `${savedText(pose)}${res.data.prismEvent && lastEval?.event.mode === "live" ? " with the Prism form check" : ""}.`;
+    lastSavedRef.current = { text, at: Date.now() };
+    setNotice({ kind: "info", text });
     return true;
   }, [addSaved, changeUnsaved, setBusy]);
 
@@ -996,6 +1134,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   const evaluateForm = useCallback(
     async (opts: EvaluateOptions = {}): Promise<void> => {
+      unlockVoice();
       if (evaluatingRef.current) return; // one coaching round at a time (protects the shared rate limit)
       const forUser = userRef.current?.id ?? null;
       const gen = sessionGenRef.current;
@@ -1130,7 +1269,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
       if (opts.save && sameSession()) await saveSession();
     },
-    [markProduct, saveSession, setBusy, speak]
+    [markProduct, saveSession, setBusy, speak, unlockVoice]
   );
 
   // --- automatic warnings -------------------------------------------------
@@ -1143,7 +1282,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       const have = linesRef.current.get(key) ?? readSavedLines(exercise, code);
       if (have) {
         linesRef.current.set(key, have);
-        setWarningSource({ state: "groq", reason: null });
+        setWarningSource({ state: "written", reason: null });
         return;
       }
       setWarningSource({ state: "writing", reason: null });
@@ -1153,53 +1292,52 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       linesPendingRef.current.delete(key);
       const lines = res.ok && res.mode === "live" ? res.data.lines : null;
       if (res.ok && lines) {
-        linesRef.current.set(key, lines);
+        const { wordedBy } = res.data;
+        linesRef.current.set(key, { lines, wordedBy });
         // An incomplete list is asked for again the next time the page is opened.
-        if (cuesFor(exercise).every((cue) => lines[cue])) try {
+        if (wordedBy === "sarvam" && cuesFor(exercise).every((cue) => lines[cue])) try {
           window.localStorage.setItem(key, JSON.stringify(lines));
         } catch {
           // Storage is full or blocked: the sentences last until the page is closed.
         }
-        // English sentences are Groq's own: Sarvam 105B did no work on them.
-        if (!res.data.cached && !isEnglish(code)) markProduct("sarvam105b", "live", null, res.latencyMs);
+        if (!res.data.cached && wordedBy === "sarvam") markProduct("sarvam105b", "live", null, res.latencyMs);
       }
       onUsageChangedRef.current?.();
-      if (isShown()) setWarningSource(lines ? { state: "groq", reason: null } : { state: "ready-made", reason: res.ok ? res.reason : res.error });
+      if (isShown()) setWarningSource(lines ? { state: "written", reason: null } : { state: "ready-made", reason: res.ok ? res.reason : res.error });
     },
     [markProduct]
   );
 
-  const groqLine = useCallback((cueKey: CueKey): string | null => {
+  const writtenLine = useCallback((cueKey: CueKey): { text: string; wordedBy: api.WordedBy } | null => {
     const pose = poseRef.current;
     const code = languageRef.current.code;
-    const ways = pose ? linesRef.current.get(linesKey(pose.exercise, code))?.[sharedCue(cueKey)] : undefined;
-    if (!ways?.length) return null;
-    // Without a free voice every new sentence costs a Sarvam call and a second of waiting, so one way is enough.
-    return hasFreeVoice(code) ? ways[(waysRef.current.next[cueKey] ?? 0) % ways.length] : ways[0];
+    const written = pose ? linesRef.current.get(linesKey(pose.exercise, code)) : undefined;
+    const ways = written?.lines[sharedCue(cueKey)];
+    if (!written || !ways?.length) return null;
+    // With neither a recording nor a free voice, every new sentence costs a Sarvam call and a second of waiting.
+    const free = clipUrlFor(cueKey, code) !== null || hasFreeVoice(code);
+    return { text: free ? ways[(waysRef.current.next[cueKey] ?? 0) % ways.length] : ways[0], wordedBy: written.wordedBy };
   }, []);
 
-  const warningText = useCallback((cueKey: CueKey) => groqLine(cueKey) ?? cueTextFor(cueKey, languageRef.current.code), [groqLine]);
+  const warningText = useCallback((cueKey: CueKey) => writtenLine(cueKey)?.text ?? cueTextFor(cueKey, languageRef.current.code), [writtenLine]);
 
-  const isGroqLine = useCallback((cueKey: CueKey) => groqLine(cueKey) !== null, [groqLine]);
+  const warningWordedBy = useCallback((cueKey: CueKey) => writtenLine(cueKey)?.wordedBy ?? null, [writtenLine]);
 
   const sayCue = useCallback(
     (pose: PoseTelemetry) => {
       const { next, told } = waysRef.current;
       if (told.has(pose.cueKey)) next[pose.cueKey] = (next[pose.cueKey] ?? 0) + 1; // said again: in another way
       told.add(pose.cueKey);
-      // Groq's wording is spoken when the browser has a free voice for this language. Where it has none, the
-      // recorded Sarvam Bulbul sentence is spoken instead: at once, for no AI call. Groq's line stays on screen.
       const code = languageRef.current.code;
-      const freeVoice =
-        typeof window !== "undefined" && "speechSynthesis" in window && voiceForLanguage(window.speechSynthesis.getVoices(), code) !== null;
-      const line = wordingToSpeak(groqLine(pose.cueKey), freeVoice, Boolean(clipUrlFor(pose.cueKey, code)));
-      speakAuto(line ?? cueTextFor(pose.cueKey, languageRef.current.code), languageRef.current.code, { cueKey: pose.cueKey, ...(line ? { wordedBy: "groq" as const } : {}) });
+      const line = writtenLine(pose.cueKey);
+      speakAuto(line?.text ?? cueTextFor(pose.cueKey, code), code, { cueKey: pose.cueKey, wordedBy: line?.wordedBy });
     },
-    [groqLine, speakAuto]
+    [speakAuto, writtenLine]
   );
 
   const dropSet = useCallback(() => {
     setStatsRef.current = createSetStats(setStatsRef.current.exercise);
+    formTallyRef.current = NO_FORM;
   }, []);
 
   const finishSet = useCallback(
@@ -1213,11 +1351,13 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       const res = await api.spotterSummary(facts, code);
       onUsageChangedRef.current?.();
       const summary = res.ok && res.mode === "live" ? res.data.summary : null;
-      if (!summary || sessionGenRef.current !== gen) return;
+      if (!res.ok || !summary || sessionGenRef.current !== gen) return;
+      const { wordedBy } = res.data;
+      if (wordedBy === "sarvam") markProduct("sarvam105b", "live", null, res.latencyMs);
       const say = () => {
         if (waitingSummaryRef.current === say) waitingSummaryRef.current = null;
         if (sessionGenRef.current !== gen || languageRef.current.code !== code || evaluatingRef.current || requestedSpeechPlaying()) return;
-        speakAuto(summary, code, { wordedBy: "groq", summary: true });
+        speakAuto(summary, code, { wordedBy, summary: true });
       };
       if (!autoCueRef.current) return say();
       waitingSummaryRef.current = say; // let a warning finish first
@@ -1226,7 +1366,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         if (waitingSummaryRef.current === say) say();
       }, LINE_MAX_MS);
     },
-    [dropSet, requestedSpeechPlaying, speakAuto]
+    [dropSet, markProduct, requestedSpeechPlaying, speakAuto]
   );
 
   /** Says what is wrong now, also while "Check my form" is still working. A sentence that has begun is not cut. */
@@ -1568,6 +1708,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
 
   const translateReply = useCallback(
     async (targetLanguageCode?: string): Promise<void> => {
+      unlockVoice();
       const reply = coachRef.current;
       if (!reply || !reply.reply) {
         setNotice({ kind: "info", text: "There is no coach reply to translate yet. Run a form check first." });
@@ -1607,12 +1748,13 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
         onUsageChangedRef.current?.();
       }
     },
-    [markProduct, setBusy, speak]
+    [markProduct, setBusy, speak, unlockVoice]
   );
 
   // --- parents' check-in (105B + Bulbul) ------------------------------------
 
   const parentsCheckIn = useCallback(async (): Promise<void> => {
+    unlockVoice();
     const forUser = userRef.current?.id ?? null;
     const gen = sessionGenRef.current;
     const sameSession = () => sessionGenRef.current === gen && (userRef.current?.id ?? null) === forUser;
@@ -1645,7 +1787,7 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
       setBusy({ parents: false });
       onUsageChangedRef.current?.();
     }
-  }, [markProduct, setBusy, speak]);
+  }, [markProduct, setBusy, speak, unlockVoice]);
 
   const clearNotice = useCallback(() => setNotice(null), []);
 
@@ -1686,7 +1828,8 @@ export function useCoach(options: UseCoachOptions): UseCoachResult {
     warningSource,
     prepareWarnings,
     warningText,
-    isGroqLine,
+    warningWordedBy,
+    unlockVoice,
     finishSet,
     dropSet,
     saveSession,

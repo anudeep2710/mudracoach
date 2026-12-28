@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Check, Volume2 } from "lucide-react";
 import AuthCard, { type AuthMode } from "@/components/AuthCard";
 import { Wordmark } from "@/components/Mark";
+import VoiceSampler from "@/components/VoiceSampler";
 import type { AuthActionResult } from "@/hooks/useAuth";
 import { langTag } from "@/lib/format";
 import { INDIAN_LANGUAGES } from "@/lib/languages";
@@ -231,6 +232,10 @@ export default function LandingPage({
               Prop up your phone and train. MudraCoach watches your joints, counts your reps and speaks a correction
               the moment your form drifts.
             </p>
+            {/* Straight after the headline, so it is on the first screen of a phone and a laptop. */}
+            <div className="mt-6">
+              <VoiceSampler />
+            </div>
             {/* On phones and tablets the product is shown here, before the form. On laptops it sits further down. */}
             <div className="mt-6 lg:hidden">
               <StagePreview />

@@ -377,7 +377,7 @@ export default function AppShell({
                   Coaching language
                 </h2>
                 <p className="mt-1 text-[13px] text-ink-2">
-                  Choose a language for voice cues and supported translations. Menus stay in English
+                  Choose a language for voice cues and supported translations. Spoken cues and the main workout controls change language; some menus stay in English.
                 </p>
               </div>
               <button

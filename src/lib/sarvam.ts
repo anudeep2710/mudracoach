@@ -48,12 +48,15 @@ export function sarvamResponse<T>(args: {
   data: T;
   latencyMs: number;
   reason?: string;
+  /** Who wrote the coach's sentences in `data`. Sent only by the /api/spotter/* routes. */
+  wordedBy?: "sarvam" | "groq";
 }): NextResponse<SarvamEnvelope<T>> {
   const envelope: SarvamEnvelope<T> = {
     mode: args.mode,
     ...(args.reason ? { reason: args.reason } : {}),
     data: args.data,
     latencyMs: Math.max(0, Math.round(args.latencyMs)),
+    ...(args.wordedBy ? { wordedBy: args.wordedBy } : {}),
   };
   return NextResponse.json(envelope, { status: 200 });
 }

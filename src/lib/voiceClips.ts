@@ -68,9 +68,9 @@ export function sayRepNumber(reps: number, languageCode: string, onFail: () => v
 }
 
 /**
- * Which wording a live correction is spoken in. Groq's line (null when there is none) is spoken when the browser
- * has a free voice for the language, or when no recorded sentence exists. Otherwise null: speak the recorded one.
+ * The words a live voice must read, or null when the recorded Sarvam Bulbul sentence is played instead. A recording
+ * always wins: it starts at once and costs no AI call. The wording itself is still shown on the screen.
  */
-export function wordingToSpeak(groqLine: string | null, hasFreeVoice: boolean, hasClip: boolean): string | null {
-  return hasFreeVoice || !hasClip ? groqLine : null;
+export function wordingToSpeak(wording: string, hasClip: boolean): string | null {
+  return hasClip ? null : wording;
 }

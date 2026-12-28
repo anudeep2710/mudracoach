@@ -1,7 +1,8 @@
-// The coach's words: what Groq is asked to write, and what may be spoken from its answers. Pure functions.
+// The coach's words: what the writer (Sarvam 105B, or Groq as backup) is asked for, and what may be spoken from its
+// answers. Pure functions.
 //
-// The on-device rules (lib/pose/rules.ts) decide what is wrong. Before a set Groq writes a few ways to say each
-// warning; after it, Groq sums the set up. Whatever fails a check is dropped, and the fixed sentences
+// The on-device rules (lib/pose/rules.ts) decide what is wrong. Before a set the writer gives a few ways to say
+// each warning; after it, it sums the set up. Whatever fails a check is dropped, and the fixed sentences
 // (lib/pose/cueText.ts) are used instead.
 
 import { isEnglish } from "@/lib/languages";
@@ -172,7 +173,7 @@ export const WAYS_PER_CUE = 2;
 /** A flagged knee is worded as a plain depth fault, so its warnings are shared and the injury is never sent. */
 export const sharedCue = (cueKey: CueKey): CueKey => (cueKey === "squat_knee_protect" ? "squat_too_deep" : cueKey);
 
-/** The warnings Groq writes for an exercise: all of them, whoever asks, so the request says nothing about the user. */
+/** The warnings written for an exercise: all of them, whoever asks, so the request says nothing about the user. */
 export function cuesFor(exercise: ExerciseName): CueKey[] {
   return (Object.keys(FAULTS) as CueKey[]).filter((key) => sharedCue(key) === key && FAULTS[key]?.exercises.includes(exercise));
 }
@@ -255,7 +256,7 @@ export function readWarning(value: unknown, cueKey: CueKey): string | null {
   return text;
 }
 
-/** Groq's warnings that may be used, as [cue, sentence] pairs ready to be translated in one go. */
+/** The writer's warnings that may be used, as [cue, sentence] pairs ready to be translated in one go. */
 export function readLines(content: unknown, exercise: ExerciseName): [CueKey, string][] {
   const warnings = parse(content)?.warnings;
   if (!Array.isArray(warnings)) return [];
@@ -317,7 +318,7 @@ export function checkedLines(english: readonly [CueKey, string][], native: reado
   return out;
 }
 
-/** Groq's own sentences by cue, for a user who chose English: there is nothing to translate or read back. */
+/** The writer's own sentences by cue, for a user who chose English: there is nothing to translate or read back. */
 export function linesInEnglish(english: readonly [CueKey, string][]): Lines {
   const out: Lines = {};
   for (const [key, text] of english) (out[key] ??= []).push(text);
@@ -329,7 +330,7 @@ export function cleanLines(value: unknown, exercise: ExerciseName, languageCode:
   const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const out: Lines = {};
   for (const key of cuesFor(exercise)) {
-    // English has no script of its own to look for, so it is checked as Groq's answer was.
+    // English has no script of its own to look for, so it is checked as the writer's answer was.
     const fits = (t: unknown): t is string => (isEnglish(languageCode) ? readWarning(t, key) === t : typeof t === "string" && isSpeakable(t, 120));
     const list = Array.isArray(raw[key]) ? (raw[key] as unknown[]).filter(fits) : [];
     if (list.length > 0) out[key] = list.slice(0, WAYS_PER_CUE);
@@ -361,7 +362,7 @@ export interface SetSummaryInput {
 export const SUMMARY_FAULTS = 1;
 const whole = (value: unknown, max: number) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max ? Math.round(value) : null);
 
-/** Checks a request from the browser. Only listed values and numbers pass, so no free text can reach Groq. */
+/** Checks a request from the browser. Only listed values and numbers pass, so no free text can reach the writer. */
 export function parseSummaryInput(body: Record<string, unknown>): SetSummaryInput | null {
   const { exercise } = body;
   const count = whole(body.count, 36_000);
@@ -401,7 +402,7 @@ const SPELLED = ["two", "three", "four", "five", "six", "seven", "eight", "nine"
 const asDigits = (text: string) => text.replace(new RegExp(`\\b(${SPELLED.join("|")})\\b`, "gi"), (word) => String(SPELLED.indexOf(word.toLowerCase()) + 2));
 const NUMBER_WORDS = /\b(half|twice|most|every|all|none)\b/i;
 
-/** The summary inside Groq's answer, or null when it holds a number that was not measured or says the opposite. */
+/** The summary inside the writer's answer, or null when it holds a number that was not measured or says the opposite. */
 export function readSummary(content: unknown, input: SetSummaryInput): string | null {
   const raw = parse(content)?.summary;
   if (typeof raw !== "string") return null;
