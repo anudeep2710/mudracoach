@@ -35,3 +35,13 @@ test("the sample documents exist, are PNG images and are under the 4 MB upload l
     assert.ok(bytes.length < 4 * 1024 * 1024, path);
   }
 });
+
+test("the landing-page walkthrough video and its cover image exist and stay small", () => {
+  const landing = readFileSync("src/components/LandingPage.tsx", "utf8");
+  assert.match(landing, /<source src="\/walkthrough\.mp4" type="video\/mp4" \/>/);
+  assert.match(landing, /poster="\/walkthrough-poster\.jpg"/);
+  const video = readFileSync("public/walkthrough.mp4");
+  assert.equal(video.subarray(4, 8).toString("latin1"), "ftyp");
+  assert.ok(video.length < 5 * 1024 * 1024, "video under 5 MB");
+  assert.ok(statSync("public/walkthrough-poster.jpg").size < 300 * 1024, "cover image under 300 KB");
+});

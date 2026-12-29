@@ -199,6 +199,9 @@ export default function LandingPage({
           />
 
           <nav className="hidden items-center gap-7 text-sm text-ink-2 md:flex" aria-label="On this page">
+            <a href="#walkthrough" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
+              Walkthrough
+            </a>
             <a href="#how-it-works" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
               How it works
             </a>
@@ -261,6 +264,27 @@ export default function LandingPage({
               onSignUp={onSignUp}
               onClearError={onClearError}
             />
+          </div>
+        </section>
+
+        {/* Walkthrough: the app's own screens, recorded on its sample figure and a made-up sample report. No person in it. */}
+        <section id="walkthrough" className="scroll-mt-16 border-t border-line">
+          <div className="mx-auto max-w-[1200px] px-5 py-12 sm:px-8 sm:py-16">
+            <h2 className="page-title">See it in 30 seconds</h2>
+            <p className="page-sub">
+              A walkthrough of the app on its sample figure. The one voice you hear is the coach&apos;s recorded Hindi
+              correction.
+            </p>
+            <video
+              className="mt-6 aspect-video w-full rounded-2xl border border-line bg-stage"
+              controls
+              playsInline
+              preload="none"
+              poster="/walkthrough-poster.jpg"
+              aria-label="MudraCoach walkthrough, 30 seconds: rep counting on a sample figure, a spoken Hindi correction with its English meaning on screen, the language picker and a sample blood report scan"
+            >
+              <source src="/walkthrough.mp4" type="video/mp4" />
+            </video>
           </div>
         </section>
 
