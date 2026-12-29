@@ -200,7 +200,7 @@ export default function LandingPage({
 
           <nav className="hidden items-center gap-7 text-sm text-ink-2 md:flex" aria-label="On this page">
             <a href="#walkthrough" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
-              Walkthrough
+              Film
             </a>
             <a href="#how-it-works" className="rounded-sm py-3 transition-colors duration-150 hover:text-ink">
               How it works
@@ -267,23 +267,23 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* Walkthrough: the app's own screens, recorded on its sample figure and a made-up sample report. No person in it. */}
+        {/* Launch film: real app screens on the sample figure and a made-up sample report. No person in it. */}
         <section id="walkthrough" className="scroll-mt-16 border-t border-line">
           <div className="mx-auto max-w-[1200px] px-5 py-12 sm:px-8 sm:py-16">
-            <h2 className="page-title">See it in 30 seconds</h2>
+            <h2 className="page-title">Watch the film</h2>
             <p className="page-sub">
-              A walkthrough of the app on its sample figure. The one voice you hear is the coach&apos;s recorded Hindi
-              correction.
+              One minute 45 seconds, made from the app&apos;s own screens on its sample figure. Narration and coach
+              voices by Sarvam Bulbul.
             </p>
             <video
               className="mt-6 aspect-video w-full rounded-2xl border border-line bg-stage"
               controls
               playsInline
               preload="none"
-              poster="/walkthrough-poster.jpg"
-              aria-label="MudraCoach walkthrough, 30 seconds: rep counting on a sample figure, a spoken Hindi correction with its English meaning on screen, the language picker and a sample blood report scan"
+              poster="/launch-film-poster.jpg"
+              aria-label="MudraCoach launch film, 1 minute 45 seconds: a flagged knee tightens the squat limit, the coach counts reps and speaks a correction in Telugu, answers a spoken question, reads a blood report, and logs a dictated note."
             >
-              <source src="/walkthrough.mp4" type="video/mp4" />
+              <source src="/launch-film.mp4" type="video/mp4" />
             </video>
           </div>
         </section>
