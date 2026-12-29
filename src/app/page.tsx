@@ -333,6 +333,7 @@ function Home() {
           activePhysioNote={user.activePhysioNote}
           noteUnreadable={user.physioNoteUnreadable === true}
           onSyncNoteToProfile={auth.updateProfile}
+          injuryFlags={user.injuryFlags}
         />
       )}
 

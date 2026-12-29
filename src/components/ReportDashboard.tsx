@@ -5,6 +5,8 @@ import { Activity, AlertCircle, HeartPulse, Lightbulb, Salad, Stethoscope } from
 import { formatDay } from "@/lib/format";
 import UiText from "@/components/UiText";
 import Sparkline from "@/components/Sparkline";
+import ExerciseHowTo from "@/components/ExerciseHowTo";
+import { flaggedJointLoadedBy } from "@/lib/wger";
 import { direction, numericValue, type Reading } from "@/lib/trends";
 import {
   isMisread,
@@ -27,6 +29,8 @@ interface ReportDashboardProps {
   partial?: boolean;
   /** Readings of the same test from reports scanned earlier, oldest first. Empty when there are none. */
   earlierFor?: (result: LabResult) => Reading[];
+  /** The profile's injury flags. The steps of an exercise that loads a flagged joint are held back. */
+  injuryFlags?: readonly string[];
 }
 
 // Status is carried by a dot plus a word, never by colour alone. Text stays in the text inks.
@@ -274,12 +278,25 @@ function ResultRow({ result }: { result: LabResult }) {
 type SuggestionTab = { key: string; label: string; icon: React.ReactNode; items: Suggestion[] };
 
 /** The suggestion groups behind tabs, so a long report stays short enough to read on a phone. */
+/** The exercise's steps, or one line saying why they are held back when it loads a joint the user flagged. */
+function ExerciseSteps({ name, injuryFlags }: { name: string; injuryFlags?: readonly string[] }) {
+  const joint = flaggedJointLoadedBy(name, injuryFlags);
+  if (!joint) return <ExerciseHowTo key={name} name={name} />;
+  return (
+    <p className="mt-2 text-[13px] text-ink-2" lang="en">
+      Steps for {name} are not shown: it loads your flagged {joint}. Ask your physio or doctor before you try it.
+    </p>
+  );
+}
+
 function Suggestions({
   insights,
   languageName,
+  injuryFlags,
 }: {
   insights: ReportInsights;
   languageName: string;
+  injuryFlags?: readonly string[];
 }) {
   const tabs: SuggestionTab[] = [
     { key: "improve", label: "Food and habits", icon: <Salad />, items: insights.improve },
@@ -327,6 +344,7 @@ function Suggestions({
             <li key={idx} className="px-4 py-3">
               <p className="native max-w-[85ch] text-sm text-ink">{item.text}</p>
               {item.basedOn && <p className="mt-1 text-[13px] text-ink-3">Based on {item.basedOn}</p>}
+              {current.key === "exercises" && item.exercise && <ExerciseSteps name={item.exercise} injuryFlags={injuryFlags} />}
             </li>
           ))}
         </ul>
@@ -344,6 +362,7 @@ export default function ReportDashboard({
   languageCode,
   partial = false,
   earlierFor,
+  injuryFlags,
 }: ReportDashboardProps) {
   if (state === "loading") {
     return (
@@ -476,7 +495,7 @@ export default function ReportDashboard({
         {beside && (
           <div className="space-y-4 xl:sticky xl:top-8 xl:col-span-7 2xl:col-span-8">
             {hasSuggestions ? (
-              <Suggestions insights={insights} languageName={languageName} />
+              <Suggestions insights={insights} languageName={languageName} injuryFlags={injuryFlags} />
             ) : (
               <p className="well px-4 py-3 text-[13px] text-ink-2">{note}</p>
             )}

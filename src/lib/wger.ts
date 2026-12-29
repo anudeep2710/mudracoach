@@ -117,6 +117,29 @@ export function spotterMovementFor(value: unknown): "Squat" | "Pushup" | null {
   return (name && Object.prototype.hasOwnProperty.call(SPOTTER_MOVEMENT, name) && SPOTTER_MOVEMENT[name]) || null;
 }
 
+/** Joints each pinned exercise puts real load on. Deliberately wide: when in doubt, the joint is listed. */
+type Joint = "knee" | "lower back" | "shoulder" | "wrist" | "neck";
+const LOADS: Record<Joint, readonly string[]> = {
+  knee: ["Slow bodyweight squat", "Barbell squat", "Goblet squat", "Wall sit", "Lunge", "Reverse lunge", "Step-up", "Mountain climber", "Burpee", "Step jack", "Marching high knees", "Jump rope", "Kettlebell swing", "Kettlebell deadlift", "Child's pose"],
+  "lower back": ["Barbell squat", "Goblet squat", "Dumbbell bent-over row", "Triceps kickback", "Plank", "Side plank", "Crunch", "Bicycle crunch", "Lying leg raise", "Russian twist", "Superman", "Mountain climber", "Burpee", "Kettlebell swing", "Kettlebell deadlift", "Cobra stretch"],
+  shoulder: ["Push-up", "Knee push-up", "Chair dip", "Bench press", "Inverted row", "Dumbbell shoulder press", "Lateral raise", "Dumbbell bent-over row", "Triceps kickback", "Plank", "Side plank", "Bird dog", "Mountain climber", "Burpee", "Kettlebell swing"],
+  wrist: ["Push-up", "Knee push-up", "Chair dip", "Bench press", "Dumbbell shoulder press", "Plank", "Side plank", "Bird dog", "Mountain climber", "Burpee", "Cobra stretch"],
+  neck: ["Barbell squat", "Dumbbell shoulder press", "Crunch", "Bicycle crunch", "Russian twist", "Superman", "Cobra stretch"],
+};
+
+/**
+ * The flagged joint a pinned exercise loads ("knee"), or null when it loads none of the profile's flags.
+ * Used to hold back the "How to do it" steps: a squat guide is not offered to someone with a flagged knee.
+ */
+export function flaggedJointLoadedBy(exercise: unknown, injuryFlags: readonly string[] | null | undefined): Joint | null {
+  const name = pinnedExercise(exercise);
+  if (!name || !injuryFlags) return null;
+  const flags = injuryFlags.filter((f): f is string => typeof f === "string").map((f) => f.toLowerCase().replace(/[_-]+/g, " "));
+  const flagged = (joint: Joint) => flags.some((f) => f.includes(joint === "lower back" ? "back" : joint));
+  for (const joint of Object.keys(LOADS) as Joint[]) if (flagged(joint) && LOADS[joint].includes(name)) return joint;
+  return null;
+}
+
 /**
  * The pinned exercise a sentence names in Latin letters ("3 सेट Goblet squat करें" gives "Goblet squat"),
  * or null. Only for suggestions saved without their tag: the longest name wins, so "Reverse lunge" is not

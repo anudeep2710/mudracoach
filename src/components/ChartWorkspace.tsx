@@ -16,6 +16,8 @@ interface ChartWorkspaceProps {
   language: IndianLanguage;
   quota: UserQuota | null;
   coach: UseCoachResult;
+  /** The profile's injury flags, for holding back exercise steps that load a flagged joint. */
+  injuryFlags?: readonly string[];
   activePhysioNote: string;
   /** A note is saved but cannot be read just now, so replacing it needs a clear warning. */
   noteUnreadable: boolean;
@@ -55,6 +57,7 @@ export default function ChartWorkspace({
   activePhysioNote,
   noteUnreadable,
   onSyncNoteToProfile,
+  injuryFlags,
 }: ChartWorkspaceProps) {
   const aiCallsLeft = quota
     ? Math.max(
@@ -507,6 +510,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
                       languageName={getLanguageByCode(doc.languageCode || language.code).name}
                       partial={Boolean(doc.savedAt && doc.insightsNote)}
                       earlierFor={(r) => earlierReadings(trends, r, { scanId: doc.scanId, at: doc.savedAt })}
+                      injuryFlags={injuryFlags}
                     />
                   )}
 
