@@ -219,7 +219,7 @@ export default function LogWorkspace({ user, language, coach, onUpdateProfile }:
 
       <LogSetForm onLog={coach.logManualSets} />
 
-      <section className="card space-y-3 p-5">
+      <section data-tour="dictate-log" className="card space-y-3 p-5">
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h2 className="section-title">Add a note</h2>

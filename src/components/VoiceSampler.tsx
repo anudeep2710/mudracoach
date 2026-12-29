@@ -77,7 +77,7 @@ export default function VoiceSampler() {
             type="button"
             className="chip"
             aria-pressed={code === l.code}
-            aria-label={`Play in ${l.name}`}
+            aria-label={l.name === l.nativeName ? `${l.name}: play` : `${l.nativeName}: play in ${l.name}`}
             title={l.name}
             onClick={() => play(l.code, cue)}
           >

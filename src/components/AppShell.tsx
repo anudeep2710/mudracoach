@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, BookOpen, Check, FileText, Gauge, Languages, Search, UserRound, X } from "lucide-react";
+import { Activity, BookOpen, Check, CircleHelp, FileText, Gauge, Languages, Search, UserRound, X } from "lucide-react";
 import CommandPalette, { type PaletteCommand } from "@/components/CommandPalette";
+import GuidedTour, { TourBoundary } from "@/components/GuidedTour";
 import { Wordmark } from "@/components/Mark";
 import type { AppTab } from "@/lib/deepLink";
 import { initialsOf, langTag, sentenceCase } from "@/lib/format";
 import { INDIAN_LANGUAGES, type IndianLanguage } from "@/lib/languages";
 import { EXERCISES, type ExerciseName } from "@/lib/pose/rules";
+import { markTourDone, TOUR_EVENT, tourDone } from "@/lib/tour";
 import type { UserProfile, UserQuota } from "@/lib/types";
 
 interface AppShellProps {
@@ -101,6 +103,41 @@ export default function AppShell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const router = useRouter();
 
+  // The walkthrough. It remembers the screen it was started from, and goes back there when it is finished.
+  const [tourFrom, setTourFrom] = useState<AppTab | null>(null);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const startTour = useCallback(() => {
+    // After the frame in which the palette or a menu closes, so nothing pulls the keyboard back out of the tour.
+    // Never over a running camera set.
+    if (document.querySelector("[data-live-workout]")) return;
+    window.requestAnimationFrame(() => setTourFrom((from) => from ?? activeTabRef.current));
+  }, []);
+  const userId = user.id;
+  const closeTour = useCallback(() => {
+    markTourDone(userId);
+    setTourFrom(null);
+  }, [userId]);
+  // Finishing or skipping both put the person back on the screen they were on.
+  const leaveTour = () => {
+    const from = tourFrom ?? "spotter";
+    closeTour();
+    if (from !== activeTab) onTabChange(from);
+    else window.scrollTo({ top: 0 });
+  };
+  // Once per account on this device, shortly after the app first opens: not over an open dialog or a running camera.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (tourDone(userId) || document.querySelector("dialog[open]") || document.querySelector("[data-live-workout]")) return;
+      setTourFrom((from) => from ?? activeTabRef.current);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [userId]);
+  useEffect(() => {
+    window.addEventListener(TOUR_EVENT, startTour);
+    return () => window.removeEventListener(TOUR_EVENT, startTour);
+  }, [startTour]);
+
   // Cmd+K or Ctrl+K opens the palette, and closes it again. Another open dialog keeps the keyboard.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -142,6 +179,13 @@ export default function AppShell({
       run: () => onLanguageChange(l.code),
     })),
     {
+      id: "quick-tour",
+      group: "Help",
+      label: "Take the quick app tour",
+      keywords: "walkthrough guide help intro replay tutorial",
+      run: startTour,
+    },
+    {
       id: "rep-sound",
       group: "Settings",
       label: repSound ? "Turn rep sound off" : "Turn rep sound on",
@@ -160,9 +204,9 @@ export default function AppShell({
 
   const dismissRef = useRef(onDismissNotice);
   dismissRef.current = onDismissNotice;
-  // A confirmation clears itself after a few seconds; an error stays until it is dismissed.
+  // A confirmation clears itself after a few seconds. An error, or a notice that something fell back, stays until it is dismissed.
   useEffect(() => {
-    if (!notice || notice.kind === "error") return;
+    if (!notice || notice.kind !== "info") return;
     const timer = window.setTimeout(() => dismissRef.current(), 6000);
     return () => window.clearTimeout(timer);
   }, [notice]);
@@ -224,11 +268,17 @@ export default function AppShell({
             </button>
           )}
 
+          <button type="button" onClick={startTour} className="nav-row" aria-label="Take a quick tour">
+            <CircleHelp />
+            <span className="min-w-0 flex-1 truncate">Quick tour</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setLangModalOpen(true)}
             className="nav-row"
             title="Change coaching language"
+            data-tour="language-picker"
           >
             <Languages />
             <span lang={langTag(language.code)} className="min-w-0 flex-1 truncate">
@@ -276,9 +326,12 @@ export default function AppShell({
               <span>AI {aiCallsLeft}</span>
             </button>
           )}
-          <button type="button" onClick={() => setLangModalOpen(true)} className="btn btn-secondary btn-sm">
+          <button type="button" onClick={() => setLangModalOpen(true)} className="btn btn-secondary btn-sm" data-tour="language-picker">
             <Languages className="text-ink-3" />
             <span lang={langTag(language.code)}>{language.nativeName}</span>
+          </button>
+          <button type="button" onClick={startTour} className="btn btn-secondary btn-sm btn-square" aria-label="Take a quick tour">
+            <CircleHelp className="text-ink-3" />
           </button>
           {isAdmin && (
             <Link
@@ -362,6 +415,12 @@ export default function AppShell({
       </nav>
 
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
+
+      {tourFrom !== null && (
+        <TourBoundary onError={closeTour}>
+          <GuidedTour activeTab={activeTab} onTabChange={onTabChange} onSkip={leaveTour} onFinish={leaveTour} />
+        </TourBoundary>
+      )}
 
       {/* Language picker */}
       {langModalOpen && (

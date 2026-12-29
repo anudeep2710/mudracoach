@@ -1,5 +1,6 @@
 "use client";
 
+import { requestTour } from "@/lib/tour";
 import React, { useEffect, useRef, useState } from "react";
 import { Check, LogOut } from "lucide-react";
 import ActiveSessions from "@/components/ActiveSessions";
@@ -197,15 +198,20 @@ export default function ProfileWorkspace({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void onSignOut()}
-          disabled={busy}
-          className="btn btn-secondary"
-        >
-          <LogOut className="text-ink-3" />
-          Sign out
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={requestTour} className="btn btn-secondary">
+            Replay app walkthrough
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            disabled={busy}
+            className="btn btn-secondary"
+          >
+            <LogOut className="text-ink-3" />
+            Sign out
+          </button>
+        </div>
       </div>
 
       <AthleteSnapshot user={user} sessions={coach.sessions} stats={coach.stats} scans={coach.scans} onOpenScan={onOpenScan} />

@@ -242,7 +242,7 @@ Upload a PDF or photo. A blood report gets its results checked, with exercise an
         {/* Capture. With no document open it is the left column; once a report is open it becomes a slim
             bar on top, so the report gets the full width. */}
         <div className={hasDoc ? "space-y-6 lg:col-span-12" : "space-y-6 lg:col-span-5"}>
-          <section className={hasDoc ? "card flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center" : "card space-y-3 p-5"}>
+          <section data-tour="scan-card" className={hasDoc ? "card flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center" : "card space-y-3 p-5"}>
             <input
               ref={cameraInputRef}
               type="file"

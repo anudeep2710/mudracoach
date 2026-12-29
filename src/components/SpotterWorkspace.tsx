@@ -754,7 +754,7 @@ export default function SpotterWorkspace({
   );
 
   const talkCard = (
-          <section className="card space-y-4 p-5">
+          <section data-tour="voice-coach" className="card space-y-4 p-5">
             <div className="flex items-center gap-4">
               <button
                 type="button"
@@ -877,7 +877,7 @@ export default function SpotterWorkspace({
   );
 
   const startCard = (
-    <section aria-label="Start a set" className={smallScreen ? "space-y-4" : "card space-y-4 p-5"}>
+    <section aria-label="Start a set" data-tour="spotter-stage" className={smallScreen ? "space-y-4" : "card space-y-4 p-5"}>
       <button type="button" onClick={onStartCamera} className="btn btn-primary h-14 w-full text-base">
         <Camera />
         {word("start_camera")}

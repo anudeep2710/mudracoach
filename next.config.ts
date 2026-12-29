@@ -38,6 +38,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Do not announce the framework in every response.
+  poweredByHeader: false,
   images: {
     unoptimized: true,
   },

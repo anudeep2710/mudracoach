@@ -1,4 +1,5 @@
 import { getAdminEmail } from "@/lib/auth";
+import { getJudgeEmail, isJudgeEmail, quotaLimits } from "@/lib/judge";
 import { isNeonConfigured, query, transaction } from "@/lib/db";
 import type { UserProfile, UserQuota } from "@/lib/types";
 
@@ -76,10 +77,10 @@ async function ensureUsageTable(): Promise<void> {
 
 /** Read-only quota summary for the signed-in user (never increments; safe for /api/auth/me). Returns null on DB failure. */
 export async function getUserQuota(user: UserProfile): Promise<UserQuota | null> {
-  const isAdmin = Boolean(user.isAdmin);
+  const limits = quotaLimits({ isAdmin: Boolean(user.isAdmin), isJudge: isJudgeEmail(user.email) }, QUOTA_CONFIG);
   const date = todayIst();
-  const limitToday = isAdmin ? QUOTA_CONFIG.adminDailyLimit : QUOTA_CONFIG.userDailyLimit;
-  const limitLifetime = isAdmin ? null : QUOTA_CONFIG.userLifetimeLimit;
+  const limitToday = limits.daily;
+  const limitLifetime = limits.lifetime;
 
   if (!isNeonConfigured()) {
     const store = mem();
@@ -114,9 +115,11 @@ export async function getUserQuota(user: UserProfile): Promise<UserQuota | null>
 }
 
 export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecision> {
-  const isAdmin = Boolean(user.isAdmin);
+  // "Exempt" below means the admin or the judges' account: no lifetime limit, outside the shared daily total.
+  const limits = quotaLimits({ isAdmin: Boolean(user.isAdmin), isJudge: isJudgeEmail(user.email) }, QUOTA_CONFIG);
+  const isAdmin = limits.exempt;
   const date = todayIst();
-  const dailyLimit = isAdmin ? QUOTA_CONFIG.adminDailyLimit : QUOTA_CONFIG.userDailyLimit;
+  const dailyLimit = limits.daily;
 
   if (!isNeonConfigured()) {
     const store = mem();
@@ -171,7 +174,7 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
                SELECT SUM(a.calls)::int
                FROM ai_usage_daily a
                JOIN users u ON u.id = a.user_id
-               WHERE a.usage_date = $1::date AND LOWER(COALESCE(u.email, '')) <> $3
+               WHERE a.usage_date = $1::date AND LOWER(COALESCE(u.email, '')) <> $3 AND LOWER(COALESCE(u.email, '')) <> $8
              ), 0) AS g_today
          ),
          gate AS (
@@ -205,6 +208,8 @@ export async function consumeAccountQuota(user: UserProfile): Promise<QuotaDecis
           isAdmin,
           QUOTA_CONFIG.userLifetimeLimit,
           QUOTA_CONFIG.globalNonAdminDailyLimit,
+          // Never an empty string here: accounts with no email must stay inside the shared total.
+          getJudgeEmail() || "judge-exemption-off",
         ],
       },
     ]);
