@@ -4,7 +4,7 @@ When you train alone, nobody corrects your form, and you cannot read a screen in
 
 **Live app:** [mudracoach.vercel.app](https://mudracoach.vercel.app) · Sarvam AI Year-End Hackathon 2026, track "Hit the Gym"
 
-**Demo video: (link to be added)**
+**Demo video:** [watch the film, 1 minute 45 seconds](https://mudracoach.vercel.app/launch-film.mp4). It is also on the landing page under "Watch the film". It is made from the app's own screens on its built-in sample figure; nobody is filmed.
 
 ### Try it in one minute
 
